@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from backend.database import get_connection, init_db
 
-app = FastAPI(title="CareBridge — Healthcare & Human Welfare Coordination")
+app = FastAPI(title="CareBridge – Healthcare & Human Welfare Coordination")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT_DIR / "frontend"
@@ -19,6 +19,12 @@ app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
 @app.on_event("startup")
 def on_startup():
     init_db()
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+    role: Optional[str] = None
 
 
 class AppointmentCreate(BaseModel):
@@ -60,6 +66,17 @@ class VolunteerTaskUpdate(BaseModel):
     progress_note: Optional[str] = ""
 
 
+def require_role(x_user_role: Optional[str], allowed_roles: set[str]):
+    """Check optional X-User-Role header when sent by the frontend."""
+    if x_user_role is None or not x_user_role.strip():
+        return
+    if x_user_role.strip().lower() not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Action requires one of these roles: {', '.join(sorted(allowed_roles))}",
+        )
+
+
 def serialize_provider(row):
     return {
         "id": row["id"],
@@ -80,6 +97,34 @@ def serve_index():
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/api/login")
+def login_user(payload: LoginRequest):
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    try:
+        sql = """
+            SELECT id, name, email, role, provider_id
+            FROM users
+            WHERE LOWER(email) = LOWER(%s) AND password = %s
+        """
+        params: list = [payload.email.strip()]
+        params.append(payload.password)
+
+        if payload.role and payload.role.strip():
+            sql += " AND LOWER(role) = LOWER(%s)"
+            params.append(payload.role.strip())
+
+        cur.execute(sql, tuple(params))
+        user = cur.fetchone()
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid email, password, or role")
+
+        return {"user": user}
+    finally:
+        cur.close()
+        conn.close()
 
 
 @app.get("/api/state")
@@ -151,7 +196,12 @@ def get_all_state(
 
 
 @app.post("/api/appointments")
-def create_appointment(payload: AppointmentCreate):
+def create_appointment(
+    payload: AppointmentCreate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"user"})
+
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
 
@@ -206,7 +256,13 @@ def create_appointment(payload: AppointmentCreate):
 
 
 @app.patch("/api/appointments/{appt_id}")
-def update_appointment_status(appt_id: int, payload: AppointmentStatusUpdate):
+def update_appointment_status(
+    appt_id: int,
+    payload: AppointmentStatusUpdate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"doctor", "user"})
+
     allowed = {"Confirmed", "Checked-In", "Completed", "Cancelled"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid status")
@@ -242,7 +298,12 @@ def update_appointment_status(appt_id: int, payload: AppointmentStatusUpdate):
 
 
 @app.post("/api/medical-requests")
-def create_medical_request(payload: MedicalRequestCreate):
+def create_medical_request(
+    payload: MedicalRequestCreate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"user"})
+
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
 
@@ -272,7 +333,13 @@ def create_medical_request(payload: MedicalRequestCreate):
 
 
 @app.patch("/api/medical-requests/{req_id}")
-def update_medical_request(req_id: int, payload: MedicalRequestUpdate):
+def update_medical_request(
+    req_id: int,
+    payload: MedicalRequestUpdate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"volunteer", "doctor"})
+
     allowed = {"Open", "Matching", "Fulfilled", "Closed"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid status")
@@ -300,7 +367,12 @@ def update_medical_request(req_id: int, payload: MedicalRequestUpdate):
 
 
 @app.post("/api/volunteer-tasks")
-def create_volunteer_task(payload: VolunteerTaskCreate):
+def create_volunteer_task(
+    payload: VolunteerTaskCreate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"user"})
+
     conn = get_connection()
     cur = conn.cursor(dictionary=True)
     cur.execute(
@@ -327,7 +399,13 @@ def create_volunteer_task(payload: VolunteerTaskCreate):
 
 
 @app.patch("/api/volunteer-tasks/{task_id}")
-def update_volunteer_task(task_id: int, payload: VolunteerTaskUpdate):
+def update_volunteer_task(
+    task_id: int,
+    payload: VolunteerTaskUpdate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"volunteer"})
+
     allowed = {"Pending", "In Progress", "Completed"}
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid task status")

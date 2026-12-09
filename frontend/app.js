@@ -1,5 +1,19 @@
+const AUTH_STORAGE_KEY = "carebridge_current_user";
+
+const ROLE_LABELS = {
+  user: "User / Patient",
+  doctor: "Doctor",
+  volunteer: "Volunteer",
+};
+
+const DEMO_ACCOUNTS = {
+  user: { email: "rohan.user@example.com", password: "pass123", role: "user" },
+  doctor: { email: "girish.doc@example.com", password: "pass123", role: "doctor" },
+  volunteer: { email: "suhavi.vol@example.com", password: "pass123", role: "volunteer" },
+};
+
 const state = {
-  role: "patient", // "patient" | "provider"
+  currentUser: JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"),
   activeTab: "services",
   volFilter: "All",
   data: {
@@ -13,9 +27,29 @@ const state = {
 };
 
 // --- DOM Elements ---
-const rolePatientBtn = document.getElementById("rolePatientBtn");
-const roleProviderBtn = document.getElementById("roleProviderBtn");
+const authStatusText = document.getElementById("authStatusText");
+const openLoginBtn = document.getElementById("openLoginBtn");
+const logoutBtn = document.getElementById("logoutBtn");
+const loginModal = document.getElementById("loginModal");
+const closeLoginBtn = document.getElementById("closeLoginBtn");
+const loginForm = document.getElementById("loginForm");
+const loginEmailInput = document.getElementById("loginEmail");
+const loginPasswordInput = document.getElementById("loginPassword");
+const loginRoleSelect = document.getElementById("loginRole");
+const loginErrorEl = document.getElementById("loginError");
 const feedbackBanner = document.getElementById("feedbackBanner");
+
+function currentRole() {
+  return state.currentUser?.role || "guest";
+}
+
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (state.currentUser?.role) {
+    headers["X-User-Role"] = state.currentUser.role;
+  }
+  return headers;
+}
 
 function showFeedback(msg) {
   feedbackBanner.textContent = msg;
@@ -39,39 +73,169 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-// --- Role Switcher ---
-function setRole(newRole) {
-  state.role = newRole;
-  rolePatientBtn.classList.toggle("active", newRole === "patient");
-  roleProviderBtn.classList.toggle("active", newRole === "provider");
+// --- Tab & Filter Helpers ---
+function setActiveTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${tab}`);
+  });
+}
 
-  document.getElementById("apptRoleHint").textContent =
-    newRole === "provider"
-      ? "Provider mode: update appointment check-in, completion, or cancellation status."
-      : "Patient mode: view your confirmed slots and live booking status.";
+function setVolFilter(filterName) {
+  state.volFilter = filterName;
+  document
+    .querySelectorAll("[data-vol-filter]")
+    .forEach((b) => b.classList.toggle("active", b.dataset.volFilter === filterName));
+  renderVolunteerTasks();
+}
 
-  document.getElementById("volRoleHint").textContent =
-    newRole === "provider"
-      ? "Volunteer mode: accept pending requests, add progress updates, and mark tasks completed."
-      : "Community mode: track volunteer assignment and progress on your support requests.";
+function applyRoleDashboardDefaults(role) {
+  if (role === "doctor") {
+    setActiveTab("services");
+  } else if (role === "volunteer") {
+    setActiveTab("community");
+    setVolFilter("Active");
+  } else {
+    setVolFilter("All");
+  }
+}
+
+// --- Auth & Role Views ---
+function setCurrentUser(user, { applyDefaults = false } = {}) {
+  state.currentUser = user;
+  if (user) {
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
+  } else {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+  }
+  if (applyDefaults) {
+    applyRoleDashboardDefaults(currentRole());
+  }
+  renderStats();
+  applyAuthAndRoleUI();
+}
+
+function applyAuthAndRoleUI() {
+  const role = currentRole();
+
+  if (state.currentUser) {
+    const label = ROLE_LABELS[role] || role;
+    authStatusText.textContent = `${state.currentUser.name} · ${label}`;
+    openLoginBtn.classList.add("hidden");
+    logoutBtn.classList.remove("hidden");
+  } else {
+    authStatusText.textContent = "Browsing as Guest";
+    openLoginBtn.classList.remove("hidden");
+    logoutBtn.classList.add("hidden");
+  }
+
+  const showUserForms = role === "user";
+  document.querySelectorAll(".user-only-block").forEach((block) => {
+    block.classList.toggle("hidden", !showUserForms);
+  });
+
+  if (role === "doctor") {
+    document.getElementById("apptRoleHint").textContent =
+      "Doctor workspace: check in patients, complete visits, or cancel slots.";
+    document.getElementById("medRoleHint").textContent =
+      "Doctor workspace: coordinate urgent blood and medical requests.";
+    document.getElementById("volRoleHint").textContent =
+      "Doctor workspace: view community follow-up and transport support.";
+  } else if (role === "volunteer") {
+    document.getElementById("apptRoleHint").textContent =
+      "Volunteer workspace: check scheduled clinic appointments.";
+    document.getElementById("medRoleHint").textContent =
+      "Volunteer workspace: match or fulfill open blood and medical requests.";
+    document.getElementById("volRoleHint").textContent =
+      "Volunteer workspace: accept pending tasks, post progress, and complete requests.";
+  } else if (role === "user") {
+    document.getElementById("apptRoleHint").textContent =
+      "User view: pick an open doctor slot to book and track your appointment status.";
+    document.getElementById("medRoleHint").textContent =
+      "User view: submit blood/medicine requests and track matching progress.";
+    document.getElementById("volRoleHint").textContent =
+      "User view: post community help requests and track volunteer assignment.";
+  } else {
+    document.getElementById("apptRoleHint").textContent =
+      "Guest view: log in as a User to book appointments, or as a Doctor to manage statuses.";
+    document.getElementById("medRoleHint").textContent =
+      "Guest view: log in as a User to post requests, or as a Doctor/Volunteer to update status.";
+    document.getElementById("volRoleHint").textContent =
+      "Guest view: log in as a User to post help requests, or as a Volunteer to manage tasks.";
+  }
 
   renderAppointments();
   renderMedicalRequests();
   renderVolunteerTasks();
 }
 
-rolePatientBtn.addEventListener("click", () => setRole("patient"));
-roleProviderBtn.addEventListener("click", () => setRole("provider"));
+openLoginBtn.addEventListener("click", () => {
+  loginErrorEl.classList.add("hidden");
+  loginModal.classList.remove("hidden");
+  loginEmailInput.focus();
+});
+
+closeLoginBtn.addEventListener("click", () => {
+  loginModal.classList.add("hidden");
+});
+
+loginModal.addEventListener("click", (e) => {
+  if (e.target === loginModal) {
+    loginModal.classList.add("hidden");
+  }
+});
+
+logoutBtn.addEventListener("click", () => {
+  setCurrentUser(null, { applyDefaults: true });
+  showFeedback("Signed out. You are now browsing as Guest.");
+});
+
+document.querySelectorAll("[data-demo]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const preset = DEMO_ACCOUNTS[btn.dataset.demo];
+    if (!preset) return;
+    loginEmailInput.value = preset.email;
+    loginPasswordInput.value = preset.password;
+    loginRoleSelect.value = preset.role;
+  });
+});
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  loginErrorEl.classList.add("hidden");
+
+  const payload = {
+    email: loginEmailInput.value.trim(),
+    password: loginPasswordInput.value,
+    role: loginRoleSelect.value || null,
+  };
+
+  try {
+    const res = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || "Unable to sign in.");
+    }
+
+    setCurrentUser(data.user, { applyDefaults: true });
+    loginModal.classList.add("hidden");
+    loginForm.reset();
+    showFeedback(`Signed in as ${data.user.name} (${ROLE_LABELS[data.user.role] || data.user.role}).`);
+  } catch (err) {
+    loginErrorEl.textContent = err.message;
+    loginErrorEl.classList.remove("hidden");
+  }
+});
 
 // --- Tab Navigation ---
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    const tab = btn.dataset.tab;
-    state.activeTab = tab;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((panel) => {
-      panel.classList.toggle("active", panel.id === `tab-${tab}`);
-    });
+    setActiveTab(btn.dataset.tab);
   });
 });
 
@@ -91,24 +255,57 @@ async function loadState() {
   renderStats();
   renderProviders();
   populateBookingDropdowns();
-  renderAppointments();
   renderAssistanceProviders();
-  renderMedicalRequests();
-  renderVolunteerTasks();
+  applyAuthAndRoleUI();
 }
 
 function renderStats() {
-  const activeAppts = state.data.appointments.filter((a) => a.status !== "Cancelled").length;
-  const openMed = state.data.medical_requests.filter(
-    (r) => r.status === "Open" || r.status === "Matching"
-  ).length;
-  const activeVol = state.data.volunteer_tasks.filter((t) => t.status !== "Completed").length;
-  const doneVol = state.data.volunteer_tasks.filter((t) => t.status === "Completed").length;
+  const role = currentRole();
+  const appts = state.data.appointments;
+  const medReqs = state.data.medical_requests;
+  const volTasks = state.data.volunteer_tasks;
 
-  document.getElementById("statAppointments").textContent = activeAppts;
-  document.getElementById("statMedicalOpen").textContent = openMed;
-  document.getElementById("statVolActive").textContent = activeVol;
-  document.getElementById("statVolDone").textContent = doneVol;
+  const activeAppts = appts.filter((a) => a.status !== "Cancelled").length;
+  const doneOrCheckedAppts = appts.filter(
+    (a) => a.status === "Checked-In" || a.status === "Completed"
+  ).length;
+  const openMed = medReqs.filter((r) => r.status === "Open" || r.status === "Matching").length;
+  const urgentMed = medReqs.filter(
+    (r) => r.urgency === "Urgent" && r.status !== "Fulfilled" && r.status !== "Closed"
+  ).length;
+  const pendingVol = volTasks.filter((t) => t.status === "Pending").length;
+  const inProgVol = volTasks.filter((t) => t.status === "In Progress").length;
+  const activeVol = volTasks.filter((t) => t.status !== "Completed").length;
+  const doneVol = volTasks.filter((t) => t.status === "Completed").length;
+
+  if (role === "doctor") {
+    document.getElementById("statLabel1").textContent = "Active Clinic Appointments";
+    document.getElementById("statVal1").textContent = activeAppts;
+    document.getElementById("statLabel2").textContent = "Checked-In / Completed";
+    document.getElementById("statVal2").textContent = doneOrCheckedAppts;
+    document.getElementById("statLabel3").textContent = "Urgent Medical Requests";
+    document.getElementById("statVal3").textContent = urgentMed;
+    document.getElementById("statLabel4").textContent = "Open Blood & Medical Aid";
+    document.getElementById("statVal4").textContent = openMed;
+  } else if (role === "volunteer") {
+    document.getElementById("statLabel1").textContent = "Pending Volunteer Tasks";
+    document.getElementById("statVal1").textContent = pendingVol;
+    document.getElementById("statLabel2").textContent = "Tasks In Progress";
+    document.getElementById("statVal2").textContent = inProgVol;
+    document.getElementById("statLabel3").textContent = "Open Blood & Medical Aid";
+    document.getElementById("statVal3").textContent = openMed;
+    document.getElementById("statLabel4").textContent = "Completed Support";
+    document.getElementById("statVal4").textContent = doneVol;
+  } else {
+    document.getElementById("statLabel1").textContent = "Scheduled Appointments";
+    document.getElementById("statVal1").textContent = activeAppts;
+    document.getElementById("statLabel2").textContent = "Active Blood & Medical Requests";
+    document.getElementById("statVal2").textContent = openMed;
+    document.getElementById("statLabel3").textContent = "Active Volunteer Tasks";
+    document.getElementById("statVal3").textContent = activeVol;
+    document.getElementById("statLabel4").textContent = "Completed Support";
+    document.getElementById("statVal4").textContent = doneVol;
+  }
 }
 
 // --- 1. Healthcare Services & Appointments ---
@@ -184,6 +381,10 @@ function syncSlotsForSelectedProvider() {
 }
 
 window.selectSlot = function (providerId, slot) {
+  if (currentRole() !== "user") {
+    showFeedback("Please sign in as a User / Patient to book an appointment slot.");
+    return;
+  }
   document.getElementById("bookingProvider").value = String(providerId);
   syncSlotsForSelectedProvider();
   document.getElementById("bookingSlot").value = slot;
@@ -195,6 +396,11 @@ document.getElementById("bookingProvider").addEventListener("change", syncSlotsF
 
 document.getElementById("bookingForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (currentRole() !== "user") {
+    showFeedback("Only signed-in Users / Patients can book appointments.");
+    return;
+  }
+
   const payload = {
     provider_id: Number(document.getElementById("bookingProvider").value),
     patient_name: document.getElementById("patientName").value.trim(),
@@ -209,7 +415,7 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
 
   const res = await fetch("/api/appointments", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
   const data = await res.json();
@@ -235,7 +441,15 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
 
 function renderAppointments() {
   const container = document.getElementById("appointmentsList");
-  const list = state.data.appointments;
+  const role = currentRole();
+  let list = state.data.appointments;
+
+  if (role === "doctor" && state.currentUser?.provider_id) {
+    const mine = list.filter((a) => Number(a.provider_id) === Number(state.currentUser.provider_id));
+    if (mine.length) {
+      list = mine;
+    }
+  }
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No appointments booked yet.</p>`;
@@ -255,7 +469,7 @@ function renderAppointments() {
           <span class="${badgeClass(a.status)}">${escapeHtml(a.status)}</span>
         </div>
         ${
-          state.role === "provider"
+          role === "doctor"
             ? `<div class="action-row">
                 <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Checked-In')">Mark Checked-In</button>
                 <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Completed')">Complete</button>
@@ -270,11 +484,16 @@ function renderAppointments() {
 }
 
 window.updateAppt = async function (id, status) {
-  await fetch(`/api/appointments/${id}`, {
+  const res = await fetch(`/api/appointments/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ status }),
   });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not update appointment.");
+    return;
+  }
   showFeedback(`Appointment #${id} updated to ${status}.`);
   await loadState();
 };
@@ -282,6 +501,11 @@ window.updateAppt = async function (id, status) {
 // --- 2. Medical Assistance & Blood Requests ---
 document.getElementById("medRequestForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (currentRole() !== "user") {
+    showFeedback("Only signed-in Users / Patients can submit assistance requests.");
+    return;
+  }
+
   const payload = {
     requester_name: document.getElementById("medRequester").value.trim(),
     category: document.getElementById("medCategory").value,
@@ -293,15 +517,19 @@ document.getElementById("medRequestForm").addEventListener("submit", async (e) =
 
   const res = await fetch("/api/medical-requests", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (res.ok) {
-    document.getElementById("medRequester").value = "";
-    document.getElementById("medDetails").value = "";
-    showFeedback("Medical assistance request submitted and visible to providers.");
-    await loadState();
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not submit medical request.");
+    return;
   }
+
+  document.getElementById("medRequester").value = "";
+  document.getElementById("medDetails").value = "";
+  showFeedback("Medical assistance request submitted and visible to doctors and volunteers.");
+  await loadState();
 });
 
 function renderAssistanceProviders() {
@@ -332,12 +560,16 @@ function renderAssistanceProviders() {
 
 function renderMedicalRequests() {
   const container = document.getElementById("medicalRequestsList");
+  const role = currentRole();
+  const canUpdateMed = role === "doctor" || role === "volunteer";
   const list = state.data.medical_requests;
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No medical or blood requests submitted yet.</p>`;
     return;
   }
+
+  const coordinatorLabel = escapeHtml(state.currentUser?.name || "Coordinator Desk");
 
   container.innerHTML = list
     .map(
@@ -357,10 +589,10 @@ function renderMedicalRequests() {
           </div>
         </div>
         ${
-          state.role === "provider"
+          canUpdateMed
             ? `<div class="action-row">
-                <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Matching', 'Coordinator Desk')">Mark Matching</button>
-                <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Fulfilled', 'Coordinator Desk')">Mark Fulfilled</button>
+                <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Matching', '${coordinatorLabel}')">Mark Matching</button>
+                <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Fulfilled', '${coordinatorLabel}')">Mark Fulfilled</button>
                 <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Closed', '')">Close</button>
                </div>`
             : ""
@@ -372,11 +604,16 @@ function renderMedicalRequests() {
 }
 
 window.updateMedReq = async function (id, status, assignedTo) {
-  await fetch(`/api/medical-requests/${id}`, {
+  const res = await fetch(`/api/medical-requests/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ status, assigned_to: assignedTo }),
   });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not update medical request.");
+    return;
+  }
   showFeedback(`Request #${id} updated to ${status}.`);
   await loadState();
 };
@@ -384,6 +621,11 @@ window.updateMedReq = async function (id, status, assignedTo) {
 // --- 3. Community Support & Volunteer Assistance ---
 document.getElementById("volunteerForm").addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (currentRole() !== "user") {
+    showFeedback("Only signed-in Users / Patients can post community requests.");
+    return;
+  }
+
   const payload = {
     requester_name: document.getElementById("volRequester").value.trim(),
     support_type: document.getElementById("volSupportType").value,
@@ -394,28 +636,31 @@ document.getElementById("volunteerForm").addEventListener("submit", async (e) =>
 
   const res = await fetch("/api/volunteer-tasks", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
-  if (res.ok) {
-    document.getElementById("volRequester").value = "";
-    document.getElementById("volTime").value = "";
-    document.getElementById("volDetails").value = "";
-    showFeedback("Community support request added to the Volunteer Task Board.");
-    await loadState();
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not post community support request.");
+    return;
   }
+
+  document.getElementById("volRequester").value = "";
+  document.getElementById("volTime").value = "";
+  document.getElementById("volDetails").value = "";
+  showFeedback("Community support request added to the Volunteer Task Board.");
+  await loadState();
 });
 
-document.querySelectorAll(".chip-btn").forEach((btn) => {
+document.querySelectorAll("[data-vol-filter]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    state.volFilter = btn.dataset.volFilter;
-    document.querySelectorAll(".chip-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    renderVolunteerTasks();
+    setVolFilter(btn.dataset.volFilter);
   });
 });
 
 function renderVolunteerTasks() {
   const container = document.getElementById("volunteerTasksList");
+  const role = currentRole();
   let list = state.data.volunteer_tasks;
 
   if (state.volFilter === "Active") {
@@ -428,6 +673,8 @@ function renderVolunteerTasks() {
     container.innerHTML = `<p class="muted">No volunteer tasks in this view.</p>`;
     return;
   }
+
+  const volName = escapeHtml(state.currentUser?.name || "Community Volunteer");
 
   container.innerHTML = list
     .map(
@@ -446,16 +693,16 @@ function renderVolunteerTasks() {
           <span class="${badgeClass(t.status)}">${escapeHtml(t.status)}</span>
         </div>
         ${
-          state.role === "provider"
+          role === "volunteer"
             ? `<div class="action-row">
                 ${
                   t.status === "Pending"
-                    ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'In Progress', 'Community Volunteer', 'Accepted task and en route')">Accept Task</button>`
+                    ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'In Progress', '${volName}', 'Accepted task and en route')">Accept Task</button>`
                     : ""
                 }
                 ${
                   t.status !== "Completed"
-                    ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'Completed', '${escapeHtml(t.volunteer_name || "Community Volunteer")}', 'Assistance completed')">Mark Completed</button>`
+                    ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'Completed', '${escapeHtml(t.volunteer_name || state.currentUser?.name || "Community Volunteer")}', 'Assistance completed')">Mark Completed</button>`
                     : ""
                 }
                </div>`
@@ -468,15 +715,20 @@ function renderVolunteerTasks() {
 }
 
 window.updateVolTask = async function (id, status, volunteerName, note) {
-  await fetch(`/api/volunteer-tasks/${id}`, {
+  const res = await fetch(`/api/volunteer-tasks/${id}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       status,
       volunteer_name: volunteerName,
       progress_note: note,
     }),
   });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not update volunteer task.");
+    return;
+  }
   showFeedback(`Volunteer task #${id} marked as ${status}.`);
   await loadState();
 };
