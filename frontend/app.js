@@ -12,10 +12,66 @@ const DEMO_ACCOUNTS = {
   volunteer: { email: "suhavi.vol@example.com", password: "pass123", role: "volunteer" },
 };
 
+const POST_BOOKING_CARE = {
+  Cardiology: {
+    leadMinutes: 15,
+    essentials: [
+      "Government photo ID & appointment reference",
+      "Recent ECG, BP log, or lipid/lab reports",
+      "List of current medications & dosages",
+    ],
+    waitingTips: [
+      "Arrive 15 minutes early to complete registration/vitals before your slot",
+      "Avoid caffeine or brisk walking right before arrival",
+      "Bring a companion if you feel dizzy, tired, or need assistance",
+    ],
+  },
+  Pediatrics: {
+    leadMinutes: 10,
+    essentials: [
+      "Child's vaccination card & growth/health records",
+      "Parent/guardian ID & prior prescription notes",
+      "Comfort item, water/snack (if allowed), and spare change of clothes",
+    ],
+    waitingTips: [
+      "Check in at reception right away so your child's place is logged early",
+      "Keep a small quiet toy or book handy to ease waiting discomfort",
+      "Note recent temperature checks or symptom start times beforehand",
+    ],
+  },
+  Orthopedics: {
+    leadMinutes: 15,
+    essentials: [
+      "Recent X-rays, scan reports, and past prescriptions",
+      "Government ID & appointment reference",
+      "Loose, easy-to-move clothing and easy-slip footwear",
+    ],
+    waitingTips: [
+      "Arrive 15 minutes early in case mobility help or seating near the room is needed",
+      "Avoid straining the affected joint while waiting; ask staff for support if needed",
+      "Bring any brace, splint, or walking aid you currently use",
+    ],
+  },
+  "General Medicine": {
+    leadMinutes: 10,
+    essentials: [
+      "Government photo ID & appointment reference",
+      "Past prescriptions, allergy details, and recent lab summaries",
+      "Short notes on your visit purpose or questions for check-in",
+    ],
+    waitingTips: [
+      "Arrive 10 minutes early to confirm token order and avoid queue delays",
+      "Carry water and take routine daily medicines on schedule",
+      "Keep reports in one folder so reception can log them quickly",
+    ],
+  },
+};
+
 const state = {
   currentUser: JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || "null"),
   activeTab: "services",
   volFilter: "All",
+  expandedCare: {},
   data: {
     providers: [],
     all_providers: [],
@@ -71,6 +127,69 @@ function escapeHtml(str) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+// --- Post-Booking Care & Arrival Guidance ---
+function getArrivalTimeLabel(slotStr, leadMinutes) {
+  if (!slotStr) return `${leadMinutes} mins before slot`;
+  const match = slotStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!match) return `${leadMinutes} mins before "${slotStr}"`;
+
+  let hours = parseInt(match[1], 10);
+  const mins = parseInt(match[2], 10);
+  const mer = match[3].toUpperCase();
+
+  if (mer === "PM" && hours !== 12) hours += 12;
+  if (mer === "AM" && hours === 12) hours = 0;
+
+  let totalMins = hours * 60 + mins - leadMinutes;
+  if (totalMins < 0) totalMins += 24 * 60;
+
+  const h24 = Math.floor(totalMins / 60) % 24;
+  const m = totalMins % 60;
+  const outMer = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+
+  return `${h12}:${String(m).padStart(2, "0")} ${outMer} (${leadMinutes} mins before ${slotStr})`;
+}
+
+function buildCarePlan(appt) {
+  const matchedProv = (state.data.all_providers || []).find(
+    (p) => Number(p.id) === Number(appt.provider_id)
+  );
+  const spec = appt.specialization || matchedProv?.specialization || "General Medicine";
+  const config = POST_BOOKING_CARE[spec] || POST_BOOKING_CARE["General Medicine"];
+
+  return {
+    arrivalLabel: getArrivalTimeLabel(appt.slot, config.leadMinutes),
+    essentials: config.essentials,
+    waitingTips: config.waitingTips,
+  };
+}
+
+function renderCarePlanHtml(care, compact = false) {
+  return `
+    <div class="care-box ${compact ? "care-box-compact" : ""}">
+      <div class="care-box-head">
+        <strong>Post-Booking Care &amp; Arrival Guide</strong>
+        <span class="arrival-pill">Arrive by: ${escapeHtml(care.arrivalLabel)}</span>
+      </div>
+      <div class="care-grid">
+        <div>
+          <p class="care-title">Necessities to Bring</p>
+          <ul class="care-list">
+            ${care.essentials.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}
+          </ul>
+        </div>
+        <div>
+          <p class="care-title">Waiting-Time &amp; Comfort Tips</p>
+          <ul class="care-list">
+            ${care.waitingTips.map((tip) => `<li>${escapeHtml(tip)}</li>`).join("")}
+          </ul>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 // --- Tab & Filter Helpers ---
@@ -144,14 +263,14 @@ function applyAuthAndRoleUI() {
       "Doctor workspace: view community follow-up and transport support.";
   } else if (role === "volunteer") {
     document.getElementById("apptRoleHint").textContent =
-      "Volunteer workspace: check scheduled clinic appointments.";
+      "Volunteer workspace: check scheduled clinic appointments and arrival windows.";
     document.getElementById("medRoleHint").textContent =
       "Volunteer workspace: match or fulfill open blood and medical requests.";
     document.getElementById("volRoleHint").textContent =
       "Volunteer workspace: accept pending tasks, post progress, and complete requests.";
   } else if (role === "user") {
     document.getElementById("apptRoleHint").textContent =
-      "User view: pick an open doctor slot to book and track your appointment status.";
+      "User view: book a slot to see your arrival time, checklist, and waiting tips.";
     document.getElementById("medRoleHint").textContent =
       "User view: submit blood/medicine requests and track matching progress.";
     document.getElementById("volRoleHint").textContent =
@@ -261,9 +380,9 @@ async function loadState() {
 
 function renderStats() {
   const role = currentRole();
-  const appts = state.data.appointments;
-  const medReqs = state.data.medical_requests;
-  const volTasks = state.data.volunteer_tasks;
+  const appts = state.data.appointments || [];
+  const medReqs = state.data.medical_requests || [];
+  const volTasks = state.data.volunteer_tasks || [];
 
   const activeAppts = appts.filter((a) => a.status !== "Cancelled").length;
   const doneOrCheckedAppts = appts.filter(
@@ -311,7 +430,7 @@ function renderStats() {
 // --- 1. Healthcare Services & Appointments ---
 function renderProviders() {
   const container = document.getElementById("providersList");
-  const list = state.data.providers;
+  const list = state.data.providers || [];
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No matching doctors or clinics found.</p>`;
@@ -350,7 +469,7 @@ function renderProviders() {
 function populateBookingDropdowns() {
   const provSelect = document.getElementById("bookingProvider");
   const prevProvId = provSelect.value;
-  const allProvs = state.data.all_providers;
+  const allProvs = state.data.all_providers || [];
 
   provSelect.innerHTML = allProvs
     .map(
@@ -368,7 +487,7 @@ function populateBookingDropdowns() {
 function syncSlotsForSelectedProvider() {
   const provId = Number(document.getElementById("bookingProvider").value);
   const slotSelect = document.getElementById("bookingSlot");
-  const prov = state.data.all_providers.find((p) => p.id === provId);
+  const prov = (state.data.all_providers || []).find((p) => p.id === provId);
   const slots = prov ? prov.slots : [];
 
   if (!slots.length) {
@@ -390,6 +509,11 @@ window.selectSlot = function (providerId, slot) {
   document.getElementById("bookingSlot").value = slot;
   document.getElementById("patientName").focus();
   showFeedback(`Selected ${slot} slot—enter patient name and confirm booking.`);
+};
+
+window.toggleCarePlan = function (apptId) {
+  state.expandedCare[apptId] = !state.expandedCare[apptId];
+  renderAppointments();
 };
 
 document.getElementById("bookingProvider").addEventListener("change", syncSlotsForSelectedProvider);
@@ -425,24 +549,30 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
   }
 
   const appt = data.appointment;
+  await loadState();
+
+  const care = buildCarePlan(appt);
+  state.expandedCare[appt.id] = true;
+  renderAppointments();
+
   const box = document.getElementById("bookingConfirmationBox");
   box.classList.remove("hidden");
   box.innerHTML = `
-    <strong>Booking Confirmed (#${appt.id})</strong><br />
+    <strong>Booking Confirmed (#${escapeHtml(appt.id)})</strong><br />
     Patient: <strong>${escapeHtml(appt.patient_name)}</strong> with <strong>${escapeHtml(appt.provider_name)}</strong> (${escapeHtml(appt.facility)})<br />
     Slot: <strong>${escapeHtml(appt.slot)}</strong> · Status: <strong>${escapeHtml(appt.status)}</strong>
+    ${renderCarePlanHtml(care, true)}
   `;
 
   document.getElementById("patientName").value = "";
   document.getElementById("bookingReason").value = "";
-  showFeedback(`Appointment confirmed for ${appt.patient_name} at ${appt.slot}.`);
-  await loadState();
+  showFeedback(`Appointment confirmed for ${appt.patient_name} at ${appt.slot}. Arrive by ${care.arrivalLabel}.`);
 });
 
 function renderAppointments() {
   const container = document.getElementById("appointmentsList");
   const role = currentRole();
-  let list = state.data.appointments;
+  let list = state.data.appointments || [];
 
   if (role === "doctor" && state.currentUser?.provider_id) {
     const mine = list.filter((a) => Number(a.provider_id) === Number(state.currentUser.provider_id));
@@ -457,29 +587,42 @@ function renderAppointments() {
   }
 
   container.innerHTML = list
-    .map(
-      (a) => `
-      <div class="item-card">
-        <div class="item-top">
-          <div>
-            <p class="item-title">${escapeHtml(a.patient_name)} → ${escapeHtml(a.provider_name)}</p>
-            <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · Slot: <strong>${escapeHtml(a.slot)}</strong></p>
-            <p class="item-meta">Purpose: ${escapeHtml(a.reason)}</p>
+    .map((a) => {
+      const care = buildCarePlan(a);
+      const isOpen = Boolean(state.expandedCare[a.id]);
+
+      return `
+        <div class="item-card">
+          <div class="item-top">
+            <div>
+              <p class="item-title">${escapeHtml(a.patient_name)} → ${escapeHtml(a.provider_name)}</p>
+              <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · Slot: <strong>${escapeHtml(a.slot)}</strong></p>
+              <p class="item-meta">Recommended Arrival: <strong>${escapeHtml(care.arrivalLabel)}</strong></p>
+              <p class="item-meta">Purpose: ${escapeHtml(a.reason)}</p>
+            </div>
+            <span class="${badgeClass(a.status)}">${escapeHtml(a.status)}</span>
           </div>
-          <span class="${badgeClass(a.status)}">${escapeHtml(a.status)}</span>
+
+          <div class="action-row">
+            <button class="btn-secondary" type="button" onclick="toggleCarePlan(${a.id})">
+              ${isOpen ? "Hide Care & Arrival Guide" : "Post-Booking Care & Arrival Guide"}
+            </button>
+          </div>
+
+          ${isOpen ? renderCarePlanHtml(care, false) : ""}
+
+          ${
+            role === "doctor"
+              ? `<div class="action-row">
+                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Checked-In')">Mark Checked-In</button>
+                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Completed')">Complete</button>
+                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Cancelled')">Cancel</button>
+                 </div>`
+              : ""
+          }
         </div>
-        ${
-          role === "doctor"
-            ? `<div class="action-row">
-                <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Checked-In')">Mark Checked-In</button>
-                <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Completed')">Complete</button>
-                <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Cancelled')">Cancel</button>
-               </div>`
-            : ""
-        }
-      </div>
-    `
-    )
+      `;
+    })
     .join("");
 }
 
@@ -534,7 +677,7 @@ document.getElementById("medRequestForm").addEventListener("submit", async (e) =
 
 function renderAssistanceProviders() {
   const container = document.getElementById("assistanceProvidersList");
-  const list = state.data.assistance_providers;
+  const list = state.data.assistance_providers || [];
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No matching donors or assistance desks for this filter.</p>`;
@@ -562,7 +705,7 @@ function renderMedicalRequests() {
   const container = document.getElementById("medicalRequestsList");
   const role = currentRole();
   const canUpdateMed = role === "doctor" || role === "volunteer";
-  const list = state.data.medical_requests;
+  const list = state.data.medical_requests || [];
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No medical or blood requests submitted yet.</p>`;
@@ -661,7 +804,7 @@ document.querySelectorAll("[data-vol-filter]").forEach((btn) => {
 function renderVolunteerTasks() {
   const container = document.getElementById("volunteerTasksList");
   const role = currentRole();
-  let list = state.data.volunteer_tasks;
+  let list = state.data.volunteer_tasks || [];
 
   if (state.volFilter === "Active") {
     list = list.filter((t) => t.status !== "Completed");
