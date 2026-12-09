@@ -30,6 +30,7 @@ class LoginRequest(BaseModel):
 class AppointmentCreate(BaseModel):
     provider_id: int
     patient_name: str
+    requester_email: Optional[str] = ""
     slot: str
     reason: str
 
@@ -50,6 +51,7 @@ class RescheduleAppointmentRequest(BaseModel):
 
 class MedicalRequestCreate(BaseModel):
     requester_name: str
+    requester_email: Optional[str] = ""
     category: str
     blood_group: Optional[str] = ""
     item_or_need: str
@@ -64,6 +66,7 @@ class MedicalRequestUpdate(BaseModel):
 
 class VolunteerTaskCreate(BaseModel):
     requester_name: str
+    requester_email: Optional[str] = ""
     support_type: str
     details: str
     location: str
@@ -120,8 +123,7 @@ def login_user(payload: LoginRequest):
             FROM users
             WHERE LOWER(email) = LOWER(%s) AND password = %s
         """
-        params: list = [payload.email.strip()]
-        params.append(payload.password)
+        params: list = [payload.email.strip(), payload.password]
 
         if payload.role and payload.role.strip():
             sql += " AND LOWER(role) = LOWER(%s)"
@@ -242,12 +244,13 @@ def create_appointment(
 
     cur.execute(
         """
-        INSERT INTO appointments (provider_id, patient_name, slot, reason, status)
-        VALUES (%s, %s, %s, %s, 'Pending')
+        INSERT INTO appointments (provider_id, patient_name, requester_email, slot, reason, status)
+        VALUES (%s, %s, %s, %s, %s, 'Pending')
         """,
         (
             payload.provider_id,
             payload.patient_name.strip(),
+            (payload.requester_email or "").strip().lower(),
             payload.slot,
             payload.reason.strip() or "General Consultation",
         ),
@@ -318,6 +321,7 @@ def update_appointment_status(
     cur.close()
     conn.close()
     return {"appointment": updated}
+
 
 @app.delete("/api/appointments/{appt_id}")
 def delete_completed_appointment(
@@ -460,10 +464,16 @@ def reschedule_appointment(
     reason_text = (payload.reason or old_appt["reason"] or "Rescheduled Consultation").strip()
     cur.execute(
         """
-        INSERT INTO appointments (provider_id, patient_name, slot, reason, status)
-        VALUES (%s, %s, %s, %s, 'Pending')
+        INSERT INTO appointments (provider_id, patient_name, requester_email, slot, reason, status)
+        VALUES (%s, %s, %s, %s, %s, 'Pending')
         """,
-        (payload.provider_id, old_appt["patient_name"], payload.slot, reason_text),
+        (
+            payload.provider_id,
+            old_appt["patient_name"],
+            old_appt.get("requester_email", ""),
+            payload.slot,
+            reason_text,
+        ),
     )
     new_id = cur.lastrowid
     conn.commit()
@@ -498,11 +508,12 @@ def create_medical_request(
     cur.execute(
         """
         INSERT INTO medical_requests
-        (requester_name, category, blood_group, item_or_need, location, urgency, status, assigned_to)
-        VALUES (%s, %s, %s, %s, %s, %s, 'Open', '')
+        (requester_name, requester_email, category, blood_group, item_or_need, location, urgency, status, assigned_to)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, 'Open', '')
         """,
         (
             payload.requester_name.strip(),
+            (payload.requester_email or "").strip().lower(),
             payload.category.strip(),
             bg,
             payload.item_or_need.strip(),
@@ -552,6 +563,7 @@ def update_medical_request(
     conn.close()
     return {"request": updated}
 
+
 @app.delete("/api/medical-requests/{req_id}")
 def delete_closed_medical_request(
     req_id: int,
@@ -596,11 +608,12 @@ def create_volunteer_task(
     cur.execute(
         """
         INSERT INTO volunteer_tasks
-        (requester_name, support_type, details, location, preferred_time, status, volunteer_name, progress_note)
-        VALUES (%s, %s, %s, %s, %s, 'Pending', '', 'Awaiting volunteer pickup')
+        (requester_name, requester_email, support_type, details, location, preferred_time, status, volunteer_name, progress_note)
+        VALUES (%s, %s, %s, %s, %s, %s, 'Pending', '', 'Awaiting volunteer pickup')
         """,
         (
             payload.requester_name.strip(),
+            (payload.requester_email or "").strip().lower(),
             payload.support_type.strip(),
             payload.details.strip(),
             payload.location.strip(),

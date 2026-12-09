@@ -3,132 +3,140 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CareBridge – Healthcare &amp; Human Welfare Coordination</title>
+  <title>CareBridge — Healthcare & Human Welfare Coordination</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- Safety & Scope Disclaimer -->
-  <div class="disclaimer-banner" role="region" aria-label="Medical Disclaimer">
-    <div class="container disclaimer-inner">
-      <strong>Coordination Notice:</strong> CareBridge helps locate healthcare services, request medical/blood assistance, and coordinate community volunteer support. It does <strong>not</strong> provide medical diagnosis or emergency triage. For life-threatening emergencies, call local emergency services immediately.
-    </div>
-  </div>
-
-  <!-- Top Header -->
-  <header class="site-header">
-    <div class="container header-inner">
+  <header class="topbar">
+    <div class="topbar-inner">
       <div>
-        <h1 class="brand-title">CareBridge</h1>
-        <p class="brand-subtitle">Local Healthcare Access, Medical Aid &amp; Community Volunteer Coordination</p>
+        <h1>CareBridge</h1>
+        <p class="subtitle">Local Healthcare Access, Medical Aid &amp; Community Volunteer Coordination</p>
       </div>
-
-      <div class="auth-bar" aria-label="Session Controls">
-        <span class="auth-status" id="authStatusText">Browsing as Guest</span>
-        <button id="openLoginBtn" class="btn-primary" type="button">Login</button>
+      <div class="auth-bar">
+        <span id="authStatusText" class="auth-pill" title="Click to open profile when signed in as User">Browsing as Guest</span>
+        <button id="openProfileBtn" class="btn-secondary hidden" type="button">My Profile</button>
+        <button id="openLoginBtn" class="btn-primary" type="button" style="margin-top:0;">Sign In</button>
         <button id="logoutBtn" class="btn-secondary hidden" type="button">Logout</button>
       </div>
     </div>
   </header>
 
-  <main class="container main-content">
-    <!-- Status Feedback Banner -->
-    <div id="feedbackBanner" class="feedback-banner hidden" role="status"></div>
+  <main class="container">
+    <div id="feedbackBanner" class="feedback-banner hidden"></div>
+    <div id="disruptionBanner" class="disruption-banner hidden"></div>
 
-    <!-- Summary Strip -->
-    <section class="stats-grid" aria-label="Live Coordination Summary">
+    <!-- Live Summary Stats (hidden for User / Patient) -->
+    <section id="statsGrid" class="stats-grid">
       <div class="stat-card">
-        <span class="stat-value" id="statVal1">0</span>
-        <span class="stat-label" id="statLabel1">Scheduled Appointments</span>
+        <p id="statLabel1" class="stat-label">Scheduled Appointments</p>
+        <p id="statVal1" class="stat-value">0</p>
       </div>
       <div class="stat-card">
-        <span class="stat-value" id="statVal2">0</span>
-        <span class="stat-label" id="statLabel2">Active Blood &amp; Medical Requests</span>
+        <p id="statLabel2" class="stat-label">Disrupted Appointments</p>
+        <p id="statVal2" class="stat-value">0</p>
       </div>
       <div class="stat-card">
-        <span class="stat-value" id="statVal3">0</span>
-        <span class="stat-label" id="statLabel3">Active Volunteer Tasks</span>
+        <p id="statLabel3" class="stat-label">Active Volunteer Tasks</p>
+        <p id="statVal3" class="stat-value">0</p>
       </div>
       <div class="stat-card">
-        <span class="stat-value" id="statVal4">0</span>
-        <span class="stat-label" id="statLabel4">Completed Support</span>
+        <p id="statLabel4" class="stat-label">Completed Support</p>
+        <p id="statVal4" class="stat-value">0</p>
       </div>
     </section>
 
-    <!-- Primary Section Tabs -->
-    <nav class="section-tabs" aria-label="CareBridge Modules">
+    <!-- Primary Tabs -->
+    <nav class="tabs">
       <button class="tab-btn active" data-tab="services" type="button">1. Healthcare &amp; Appointments</button>
       <button class="tab-btn" data-tab="medical" type="button">2. Blood &amp; Medical Requests</button>
       <button class="tab-btn" data-tab="community" type="button">3. Community &amp; Volunteers</button>
     </nav>
 
-    <!-- TAB 1: Healthcare Services & Appointment Booking -->
+    <!-- TAB 1: Healthcare Services & Appointments -->
     <section id="tab-services" class="tab-panel active">
-      <div id="disruptionBanner" class="feedback-banner hidden" role="alert"></div>
-
-      <div id="doctorAvailabilityBar" class="card hidden" style="margin-bottom: 18px;">
-        <div class="item-top">
+      <div id="doctorAvailabilityBar" class="card doctor-avail-bar hidden" style="margin-bottom:16px;">
+        <div class="item-top" style="align-items:center;">
           <div>
-            <p class="item-title">Doctor Availability Control</p>
-            <p class="item-meta" id="doctorAvailStatusText">Status: Available for bookings</p>
+            <strong>Doctor Availability Control</strong>
+            <p id="doctorAvailStatusText" class="muted" style="margin:4px 0 0;"></p>
           </div>
-          <div class="action-row" style="margin-top: 0;">
+          <div class="action-row" style="margin-top:0;">
             <button id="markDocAvailableBtn" class="btn-secondary" type="button">Mark Available</button>
-            <button id="markDocUnavailableBtn" class="btn-primary" type="button">Mark Unavailable</button>
+            <button id="markDocUnavailableBtn" class="btn-primary" type="button" style="margin-top:0; background:#dc2626;">Mark Unavailable</button>
           </div>
         </div>
       </div>
 
-      <div id="reschedulePanel" class="card hidden" style="margin-bottom: 18px;">
+      <div id="reschedulePanel" class="card reschedule-card hidden" style="margin-bottom:16px;">
         <div class="card-header">
           <h2>Reschedule Disrupted Appointment</h2>
-          <p class="muted" id="rescheduleTargetInfo">Select an available doctor and open slot.</p>
+          <p id="rescheduleTargetInfo" class="muted"></p>
         </div>
-        <div class="filter-bar" style="margin-bottom: 0;">
-          <select id="rescheduleProviderSelect" aria-label="Select replacement doctor"></select>
-          <select id="rescheduleSlotSelect" aria-label="Select replacement slot"></select>
-          <button id="confirmRescheduleBtn" class="btn-primary" type="button" style="margin-top: 0;">
-            Confirm New Slot
-          </button>
+        <div class="grid-3">
+          <label>
+            Available Doctor
+            <select id="rescheduleProviderSelect"></select>
+          </label>
+          <label>
+            Open Time Slot
+            <select id="rescheduleSlotSelect"></select>
+          </label>
+          <div style="display:flex; align-items:flex-end;">
+            <button id="confirmRescheduleBtn" class="btn-primary" type="button" style="width:100%; margin-top:0;">Confirm Reschedule</button>
+          </div>
         </div>
       </div>
 
       <div class="two-col">
-        <!-- Left: Search & Providers -->
+        <!-- Left: Locate Doctors & Clinics -->
         <div class="card">
           <div class="card-header">
             <h2>Locate Doctors &amp; Clinics</h2>
             <p class="muted">Filter by specialization or neighborhood and click an open slot to book.</p>
           </div>
-
-          <div class="filter-bar">
-            <input id="providerSearch" type="search" placeholder="Search doctor, clinic, or specialty..." />
+          <div class="filters-row">
+            <input id="providerSearch" type="text" placeholder="Search doctor, clinic, or specialty..." />
             <select id="specializationFilter">
               <option value="All">All Specializations</option>
               <option value="General Medicine">General Medicine</option>
-              <option value="Pediatrics">Pediatrics</option>
               <option value="Cardiology">Cardiology</option>
               <option value="Orthopedics">Orthopedics</option>
+              <option value="Pediatrics">Pediatrics</option>
+              <option value="Vascular Surgery">Vascular Surgery</option>
+              <option value="Rheumatologist">Rheumatologist</option>
+              <option value="Burn Centre">Burn Centre</option>
+              <option value="Plastic Surgery">Plastic Surgery</option>
+              <option value="Dermatology, Venereology, Leprosy">Dermatology, Venereology, Leprosy</option>
+              <option value="Obstetrics &amp; Gynaecologist">Obstetrics &amp; Gynaecologist</option>
+              <option value="NICU and Labour Room">NICU and Labour Room</option>
+              <option value="Urology and Uro-Oncology">Urology and Uro-Oncology</option>
             </select>
             <select id="locationFilter">
               <option value="All">All Areas</option>
-              <option value="Shivajinagar">Shivajinagar</option>
-              <option value="Kothrud">Kothrud</option>
-              <option value="Baner">Baner</option>
-              <option value="Hadapsar">Hadapsar</option>
+              <option value="Baner, Pune">Baner, Pune</option>
+              <option value="Bhosari, Pune">Bhosari, Pune</option>
+              <option value="Bund Garden, Pune">Bund Garden, Pune</option>
+              <option value="Dhankawadi, Pune">Dhankawadi, Pune</option>
+              <option value="Erandwane, Pune">Erandwane, Pune</option>
+              <option value="Hinjawadi, Pune">Hinjawadi, Pune</option>
+              <option value="Kharadi, Pune">Kharadi, Pune</option>
+              <option value="Sassoon Road, Pune">Sassoon Road, Pune</option>
+              <option value="Wanowrie, Pune">Wanowrie, Pune</option>
+              <option value="Warje, Pune">Warje, Pune</option>
             </select>
           </div>
-
           <div id="providersList" class="stack-list"></div>
         </div>
 
-        <!-- Right: Booking Form + Appointment Status -->
+        <!-- Right: Booking Form + Appointment Status Tracker -->
         <div class="stack-col">
-          <div class="card user-only-block hidden">
+          <div class="card user-only-block">
             <div class="card-header">
-              <h2>Book an Appointment</h2>
-              <p class="muted">Select a doctor and available time slot.</p>
+              <h2>Book Appointment Slot</h2>
+              <p class="muted">Reserve an available slot directly with a clinic or specialist.</p>
             </div>
-            <form id="bookingForm" class="form-grid">
+            <form id="bookingForm" class="stack-form">
               <label>
                 Doctor / Clinic
                 <select id="bookingProvider" required></select>
@@ -139,21 +147,21 @@
               </label>
               <label>
                 Patient Full Name
-                <input id="patientName" type="text" placeholder="e.g., Rohan Kulkarni" required />
+                <input id="patientName" type="text" required placeholder="e.g., Rohan Kulkarni" />
               </label>
               <label>
                 Visit Purpose
-                <input id="bookingReason" type="text" placeholder="e.g., Fever checkup / Follow-up" required />
+                <input id="bookingReason" type="text" placeholder="e.g., Fever checkup / Follow-up" />
               </label>
               <button type="submit" class="btn-primary">Confirm Appointment Slot</button>
             </form>
             <div id="bookingConfirmationBox" class="confirmation-box hidden"></div>
           </div>
 
-          <div class="card">
+          <div id="appointmentTrackerCard" class="card">
             <div class="card-header">
               <h2>Appointment Status Tracker &amp; Care Guide</h2>
-              <p class="muted" id="apptRoleHint">Live status and arrival guidance across patient and doctor views.</p>
+              <p class="muted" id="apptRoleHint">Live status and arrival guidance across booked appointments.</p>
             </div>
             <div id="appointmentsList" class="stack-list"></div>
           </div>
@@ -161,104 +169,106 @@
       </div>
     </section>
 
-    <!-- TAB 2: Medical Assistance & Blood Requests -->
+    <!-- TAB 2: Blood & Medical Assistance -->
     <section id="tab-medical" class="tab-panel">
       <div class="two-col">
-        <!-- Left: Submit Request + Donor Directory -->
-        <div class="stack-col">
-          <div class="card user-only-block hidden">
-            <div class="card-header">
-              <h2>Submit Medical or Blood Request</h2>
-              <p class="muted">Request blood units, essential medicines, or basic diagnostic equipment.</p>
-            </div>
-            <form id="medRequestForm" class="form-grid">
-              <label>
-                Patient / Requester Name
-                <input id="medRequester" type="text" placeholder="e.g., Sneha Joshi" required />
-              </label>
-              <div class="two-col-inline">
-                <label>
-                  Request Category
-                  <select id="medCategory">
-                    <option value="Blood Unit">Blood Unit</option>
-                    <option value="Essential Medicine">Essential Medicine</option>
-                    <option value="Medical Equipment">Medical Equipment</option>
-                  </select>
-                </label>
-                <label>
-                  Blood Group (if applicable)
-                  <select id="medBloodGroup">
-                    <option value="">Not Applicable</option>
-                    <option value="O+">O+</option>
-                    <option value="O-">O-</option>
-                    <option value="A+">A+</option>
-                    <option value="A-">A-</option>
-                    <option value="B+">B+</option>
-                    <option value="B-">B-</option>
-                    <option value="AB+">AB+</option>
-                    <option value="AB-">AB-</option>
-                  </select>
-                </label>
-              </div>
-              <div class="two-col-inline">
-                <label>
-                  Area / Hospital Locality
-                  <select id="medLocation">
-                    <option value="Shivajinagar">Shivajinagar</option>
-                    <option value="Kothrud">Kothrud</option>
-                    <option value="Baner">Baner</option>
-                    <option value="Hadapsar">Hadapsar</option>
-                  </select>
-                </label>
-                <label>
-                  Priority Level
-                  <select id="medUrgency">
-                    <option value="Normal">Normal</option>
-                    <option value="Urgent">Urgent</option>
-                  </select>
-                </label>
-              </div>
-              <label>
-                Specific Requirement Details
-                <textarea id="medDetails" rows="2" placeholder="e.g., 2 units O+ platelets at Sahyadri Desk" required></textarea>
-              </label>
-              <button type="submit" class="btn-primary">Submit Assistance Request</button>
-            </form>
+        <!-- Left: Submit Request -->
+        <div class="card user-only-block">
+          <div class="card-header">
+            <h2>Submit Medical or Blood Request</h2>
+            <p class="muted">Request blood units, essential medicines, or basic diagnostic equipment.</p>
           </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h2>Matching Donors &amp; Assistance Desks</h2>
-              <p class="muted">Filter verified sample blood banks, donors, and pharmacy desks.</p>
+          <form id="medRequestForm" class="stack-form">
+            <label>
+              Patient / Requester Name
+              <input id="medRequester" type="text" required placeholder="e.g., Sneha Joshi" />
+            </label>
+            <div class="grid-2">
+              <label>
+                Request Category
+                <select id="medCategory">
+                  <option value="Blood Unit">Blood Unit</option>
+                  <option value="Essential Medicine">Essential Medicine</option>
+                  <option value="Oxygen / Equipment">Oxygen / Equipment</option>
+                </select>
+              </label>
+              <label>
+                Blood Group (if applicable)
+                <select id="medBloodGroup">
+                  <option value="">Not Applicable</option>
+                  <option value="A+">A+</option>
+                  <option value="A-">A-</option>
+                  <option value="B+">B+</option>
+                  <option value="B-">B-</option>
+                  <option value="AB+">AB+</option>
+                  <option value="AB-">AB-</option>
+                  <option value="O+">O+</option>
+                  <option value="O-">O-</option>
+                </select>
+              </label>
             </div>
-            <div class="two-col-inline" style="margin-top: 12px;">
-              <select id="donorBloodFilter">
-                <option value="All">All Blood Groups</option>
-                <option value="O+">O+</option>
-                <option value="O-">O-</option>
-                <option value="A+">A+</option>
-                <option value="B+">B+</option>
-                <option value="AB+">AB+</option>
-              </select>
-              <select id="donorLocationFilter">
-                <option value="All">All Locations</option>
-                <option value="Shivajinagar">Shivajinagar</option>
-                <option value="Kothrud">Kothrud</option>
-                <option value="Baner">Baner</option>
-                <option value="Hadapsar">Hadapsar</option>
-              </select>
+            <div class="grid-2">
+              <label>
+                Area / Hospital Locality
+                <select id="medLocation">
+                  <option value="Shivajinagar">Shivajinagar</option>
+                  <option value="Baner, Pune">Baner, Pune</option>
+                  <option value="Erandwane, Pune">Erandwane, Pune</option>
+                  <option value="Kothrud, Pune">Kothrud, Pune</option>
+                  <option value="Wanowrie, Pune">Wanowrie, Pune</option>
+                </select>
+              </label>
+              <label>
+                Priority Level
+                <select id="medUrgency">
+                  <option value="Urgent">Urgent</option>
+                  <option value="Normal">Normal</option>
+                </select>
+              </label>
             </div>
-            <div id="assistanceProvidersList" class="stack-list"></div>
-          </div>
+            <label>
+              Specific Requirement Details
+              <textarea id="medDetails" rows="3" required placeholder="e.g., 2 units O+ platelets at Sahyadri Desk"></textarea>
+            </label>
+            <button type="submit" class="btn-primary">Submit Assistance Request</button>
+          </form>
         </div>
 
-        <!-- Right: Live Medical Requests -->
-        <div class="card">
+        <!-- Right: Submitted Requests & Status (hidden for User; Matching Donors swaps here for User) -->
+        <div id="submittedRequestsCard" class="card">
           <div class="card-header">
             <h2>Submitted Requests &amp; Status</h2>
-            <p class="muted" id="medRoleHint">Doctors and volunteers can update request status.</p>
+            <p class="muted" id="medRoleHint">Track blood/medicine requests and matching progress.</p>
           </div>
           <div id="medicalRequestsList" class="stack-list"></div>
+        </div>
+
+        <!-- Matching Donors & Assistance Desks -->
+        <div id="matchingDonorsCard" class="card">
+          <div class="card-header">
+            <h2>Matching Donors &amp; Assistance Desks</h2>
+            <p class="muted">Filter verified sample blood banks, donors, and pharmacy desks.</p>
+          </div>
+          <div class="filters-row">
+            <select id="donorBloodFilter">
+              <option value="All">All Blood Groups</option>
+              <option value="A+">A+</option>
+              <option value="A-">A-</option>
+              <option value="B+">B+</option>
+              <option value="B-">B-</option>
+              <option value="AB+">AB+</option>
+              <option value="O+">O+</option>
+              <option value="O-">O-</option>
+            </select>
+            <select id="donorLocationFilter">
+              <option value="All">All Locations</option>
+              <option value="Kondhwa, Pune">Kondhwa, Pune</option>
+              <option value="Kothrud, Pune">Kothrud, Pune</option>
+              <option value="Shivajinagar">Shivajinagar</option>
+              <option value="Baner, Pune">Baner, Pune</option>
+            </select>
+          </div>
+          <div id="assistanceProvidersList" class="stack-list"></div>
         </div>
       </div>
     </section>
@@ -266,78 +276,80 @@
     <!-- TAB 3: Community Support & Volunteer Assistance -->
     <section id="tab-community" class="tab-panel">
       <div class="two-col">
-        <!-- Left: Request Practical Help -->
-        <div class="card user-only-block hidden">
+        <!-- Left: Request Community Help -->
+        <div class="card user-only-block">
           <div class="card-header">
-            <h2>Request Practical Volunteer Support</h2>
-            <p class="muted">Medicine pickup, elderly clinic escort, or post-discharge check-in.</p>
+            <h2>Request Community &amp; Volunteer Help</h2>
+            <p class="muted">Request medicine delivery, clinic transport, or elder check-in support.</p>
           </div>
-          <form id="volunteerForm" class="form-grid">
+          <form id="volunteerForm" class="stack-form">
             <label>
-              Resident / Family Name
-              <input id="volRequester" type="text" placeholder="e.g., Mrs. Deshmukh" required />
+              Requester Name
+              <input id="volRequester" type="text" required placeholder="e.g., Mrs Deshmukh" />
             </label>
-            <label>
-              Support Type
-              <select id="volSupportType">
-                <option value="Medicine Delivery">Medicine Delivery</option>
-                <option value="Clinic Escort">Clinic Escort</option>
-                <option value="Elderly Check-In">Elderly Check-In</option>
-                <option value="Diagnostic Report Pickup">Diagnostic Report Pickup</option>
-              </select>
-            </label>
-            <div class="two-col-inline">
+            <div class="grid-2">
               <label>
-                Neighborhood
-                <select id="volLocation">
-                  <option value="Shivajinagar">Shivajinagar</option>
-                  <option value="Kothrud">Kothrud</option>
-                  <option value="Baner">Baner</option>
-                  <option value="Hadapsar">Hadapsar</option>
+                Support Category
+                <select id="volSupportType">
+                  <option value="Medicine Delivery">Medicine Delivery</option>
+                  <option value="Diagnostic Report Pickup">Diagnostic Report Pickup</option>
+                  <option value="Clinic Escort / Transport">Clinic Escort / Transport</option>
+                  <option value="Elder Wellness Check-In">Elder Wellness Check-In</option>
                 </select>
               </label>
               <label>
-                Preferred Time Window
-                <input id="volTime" type="text" placeholder="e.g., Today, 5:00 PM" required />
+                Neighborhood / Area
+                <select id="volLocation">
+                  <option value="Baner, Pune">Baner, Pune</option>
+                  <option value="Kothrud, Pune">Kothrud, Pune</option>
+                  <option value="Erandwane, Pune">Erandwane, Pune</option>
+                  <option value="Wanowrie, Pune">Wanowrie, Pune</option>
+                  <option value="Kharadi, Pune">Kharadi, Pune</option>
+                </select>
               </label>
             </div>
             <label>
-              Task Instructions
-              <textarea id="volDetails" rows="2" placeholder="Address landmark or specific assistance needed" required></textarea>
+              Preferred Time Window
+              <input id="volTime" type="text" required placeholder="e.g., Today, 4:00 PM" />
             </label>
-            <button type="submit" class="btn-primary">Post Community Support Request</button>
+            <label>
+              Task Instructions
+              <textarea id="volDetails" rows="3" required placeholder="e.g., Pick up lab report from reception and drop at home"></textarea>
+            </label>
+            <button type="submit" class="btn-primary">Post Volunteer Request</button>
           </form>
         </div>
 
-        <!-- Right: Volunteer Task Board -->
-        <div class="card">
+        <!-- Right: Volunteer Assistance Board (hidden for User) -->
+        <div id="volunteerBoardCard" class="card">
           <div class="card-header">
             <h2>Volunteer Assistance Board</h2>
-            <p class="muted" id="volRoleHint">Track volunteer pickup and completion updates.</p>
+            <p class="muted" id="volRoleHint">Accept pending tasks, update progress, and complete requests.</p>
           </div>
-
-          <div class="vol-filter-row">
-            <button class="chip-btn active" data-vol-filter="All" type="button">All Tasks</button>
-            <button class="chip-btn" data-vol-filter="Active" type="button">Pending / In Progress</button>
-            <button class="chip-btn" data-vol-filter="Completed" type="button">Completed</button>
+          <div class="filter-pills">
+            <button class="pill-btn active" data-vol-filter="All" type="button">All Tasks</button>
+            <button class="pill-btn" data-vol-filter="Active" type="button">Pending / In Progress</button>
+            <button class="pill-btn" data-vol-filter="Completed" type="button">Completed</button>
           </div>
-
           <div id="volunteerTasksList" class="stack-list"></div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Login Modal -->
-  <div id="loginModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+  <!-- Sign In Modal -->
+  <div id="loginModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="loginModalTitle">Sign In to CareBridge</h2>
-        <button id="closeLoginBtn" class="close-btn" type="button" aria-label="Close login">✕</button>
+        <h3 id="loginModalTitle">Sign In to CareBridge</h3>
+        <button id="closeLoginBtn" class="icon-btn" type="button" aria-label="Close sign in">✕</button>
       </div>
-      <p class="muted">Select your role and sign in with a demo account or registered credentials.</p>
-
-      <form id="loginForm" class="form-grid">
+      <div class="demo-presets">
+        <button type="button" class="btn-secondary" data-demo="user">Fill User Demo</button>
+        <button type="button" class="btn-secondary" data-demo="doctor">Fill Doctor Demo</button>
+        <button type="button" class="btn-secondary" data-demo="volunteer">Fill Volunteer Demo</button>
+      </div>
+      <form id="loginForm" class="stack-form">
         <label>
           Role
           <select id="loginRole">
@@ -348,21 +360,69 @@
         </label>
         <label>
           Email
-          <input id="loginEmail" type="email" placeholder="rohan.user@example.com" required />
+          <input id="loginEmail" type="email" required placeholder="rohan.user@example.com" />
         </label>
         <label>
           Password
-          <input id="loginPassword" type="password" placeholder="pass123" required />
+          <input id="loginPassword" type="password" required placeholder="pass123" />
         </label>
-        <p id="loginError" class="form-error hidden"></p>
+        <p id="loginError" class="error-text hidden"></p>
         <button type="submit" class="btn-primary">Sign In</button>
       </form>
+    </div>
+  </div>
 
-      <div class="demo-fill">
-        <span class="role-label">Quick Demo Fill:</span>
-        <button type="button" class="btn-secondary" data-demo="user">User</button>
-        <button type="button" class="btn-secondary" data-demo="doctor">Doctor</button>
-        <button type="button" class="btn-secondary" data-demo="volunteer">Volunteer</button>
+  <!-- Patient Profile Modal -->
+  <div id="profileModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+    <div class="modal-card profile-modal-card">
+      <div class="modal-header">
+        <h3 id="profileModalTitle">My Patient Profile</h3>
+        <button id="closeProfileBtn" class="icon-btn" type="button" aria-label="Close profile">✕</button>
+      </div>
+
+      <form id="profileForm" class="stack-form">
+        <div class="grid-2">
+          <label>
+            Full Name
+            <input id="profileName" type="text" required placeholder="e.g., Rohan Kulkarni" />
+          </label>
+          <label>
+            Age
+            <input id="profileAge" type="number" min="1" max="120" required placeholder="e.g., 22" />
+          </label>
+        </div>
+        <label>
+          Blood Group
+          <select id="profileBloodGroup">
+            <option value="">Select Blood Group</option>
+            <option value="A+">A+</option>
+            <option value="A-">A-</option>
+            <option value="B+">B+</option>
+            <option value="B-">B-</option>
+            <option value="AB+">AB+</option>
+            <option value="AB-">AB-</option>
+            <option value="O+">O+</option>
+            <option value="O-">O-</option>
+          </select>
+        </label>
+        <button type="submit" class="btn-primary">Save Profile</button>
+      </form>
+
+      <hr style="margin: 18px 0; border: 0; border-top: 1px solid #e2e8f0;" />
+
+      <div class="profile-sections">
+        <div>
+          <h4>My Appointments</h4>
+          <div id="profileAppointmentsList" class="stack-list"></div>
+        </div>
+        <div>
+          <h4>My Medical &amp; Blood Requests</h4>
+          <div id="profileMedicalList" class="stack-list"></div>
+        </div>
+        <div>
+          <h4>My Volunteer Assistance Requests</h4>
+          <div id="profileVolunteerList" class="stack-list"></div>
+        </div>
       </div>
     </div>
   </div>

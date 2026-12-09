@@ -1,4 +1,5 @@
 const AUTH_STORAGE_KEY = "carebridge_current_user";
+const PROFILE_STORAGE_PREFIX = "carebridge_user_profile_";
 
 const ROLE_LABELS = {
   user: "User / Patient",
@@ -10,61 +11,6 @@ const DEMO_ACCOUNTS = {
   user: { email: "rohan.user@example.com", password: "pass123", role: "user" },
   doctor: { email: "girish.doc@example.com", password: "pass123", role: "doctor" },
   volunteer: { email: "suhavi.vol@example.com", password: "pass123", role: "volunteer" },
-};
-
-const POST_BOOKING_CARE = {
-  Cardiology: {
-    leadMinutes: 15,
-    essentials: [
-      "Government photo ID & appointment reference",
-      "Recent ECG, BP log, or lipid/lab reports",
-      "List of current medications & dosages",
-    ],
-    waitingTips: [
-      "Arrive 15 minutes early to complete registration/vitals before your slot",
-      "Avoid caffeine or brisk walking right before arrival",
-      "Bring a companion if you feel dizzy, tired, or need assistance",
-    ],
-  },
-  Pediatrics: {
-    leadMinutes: 10,
-    essentials: [
-      "Child's vaccination card & growth/health records",
-      "Parent/guardian ID & prior prescription notes",
-      "Comfort item, water/snack (if allowed), and spare change of clothes",
-    ],
-    waitingTips: [
-      "Check in at reception right away so your child's place is logged early",
-      "Keep a small quiet toy or book handy to ease waiting discomfort",
-      "Note recent temperature checks or symptom start times beforehand",
-    ],
-  },
-  Orthopedics: {
-    leadMinutes: 15,
-    essentials: [
-      "Recent X-rays, scan reports, and past prescriptions",
-      "Government ID & appointment reference",
-      "Loose, easy-to-move clothing and easy-slip footwear",
-    ],
-    waitingTips: [
-      "Arrive 15 minutes early in case mobility help or seating near the room is needed",
-      "Avoid straining the affected joint while waiting; ask staff for support if needed",
-      "Bring any brace, splint, or walking aid you currently use",
-    ],
-  },
-  "General Medicine": {
-    leadMinutes: 10,
-    essentials: [
-      "Government photo ID & appointment reference",
-      "Past prescriptions, allergy details, and recent lab summaries",
-      "Short notes on your visit purpose or questions for check-in",
-    ],
-    waitingTips: [
-      "Arrive 10 minutes early to confirm token order and avoid queue delays",
-      "Carry water and take routine daily medicines on schedule",
-      "Keep reports in one folder so reception can log them quickly",
-    ],
-  },
 };
 
 const state = {
@@ -87,6 +33,7 @@ let activeRescheduleApptId = null;
 // --- DOM Elements ---
 const authStatusText = document.getElementById("authStatusText");
 const openLoginBtn = document.getElementById("openLoginBtn");
+const openProfileBtn = document.getElementById("openProfileBtn");
 const logoutBtn = document.getElementById("logoutBtn");
 const loginModal = document.getElementById("loginModal");
 const closeLoginBtn = document.getElementById("closeLoginBtn");
@@ -96,6 +43,13 @@ const loginPasswordInput = document.getElementById("loginPassword");
 const loginRoleSelect = document.getElementById("loginRole");
 const loginErrorEl = document.getElementById("loginError");
 const feedbackBanner = document.getElementById("feedbackBanner");
+
+const profileModal = document.getElementById("profileModal");
+const closeProfileBtn = document.getElementById("closeProfileBtn");
+const profileForm = document.getElementById("profileForm");
+const profileNameInput = document.getElementById("profileName");
+const profileAgeInput = document.getElementById("profileAge");
+const profileBloodGroupInput = document.getElementById("profileBloodGroup");
 
 function currentRole() {
   return state.currentUser?.role || "guest";
@@ -131,68 +85,150 @@ function escapeHtml(str) {
     .replaceAll('"', "&quot;");
 }
 
-// --- Post-Booking Care & Arrival Guidance ---
-function getArrivalTimeLabel(slotStr, leadMinutes) {
-  if (!slotStr) return `${leadMinutes} mins before slot`;
-  const match = slotStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return `${leadMinutes} mins before "${slotStr}"`;
-
-  let hours = parseInt(match[1], 10);
-  const mins = parseInt(match[2], 10);
-  const mer = match[3].toUpperCase();
-
-  if (mer === "PM" && hours !== 12) hours += 12;
-  if (mer === "AM" && hours === 12) hours = 0;
-
-  let totalMins = hours * 60 + mins - leadMinutes;
-  if (totalMins < 0) totalMins += 24 * 60;
-
-  const h24 = Math.floor(totalMins / 60) % 24;
-  const m = totalMins % 60;
-  const outMer = h24 >= 12 ? "PM" : "AM";
-  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-
-  return `${h12}:${String(m).padStart(2, "0")} ${outMer} (${leadMinutes} mins before ${slotStr})`;
+// --- User Profile Helpers ---
+function getProfileStorageKey() {
+  const identity = state.currentUser?.email || state.currentUser?.id || "default";
+  return `${PROFILE_STORAGE_PREFIX}${identity}`;
 }
 
-function buildCarePlan(appt) {
-  const matchedProv = (state.data.all_providers || []).find(
-    (p) => Number(p.id) === Number(appt.provider_id)
-  );
-  const spec = appt.specialization || matchedProv?.specialization || "General Medicine";
-  const config = POST_BOOKING_CARE[spec] || POST_BOOKING_CARE["General Medicine"];
+function loadUserProfile() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(getProfileStorageKey()) || "null");
+    return {
+      name: saved?.name || state.currentUser?.name || "",
+      age: saved?.age || "",
+      bloodGroup: saved?.bloodGroup || "",
+    };
+  } catch {
+    return { name: state.currentUser?.name || "", age: "", bloodGroup: "" };
+  }
+}
 
-  return {
-    arrivalLabel: getArrivalTimeLabel(appt.slot, config.leadMinutes),
-    essentials: config.essentials,
-    waitingTips: config.waitingTips,
+function saveUserProfile(profile) {
+  localStorage.setItem(getProfileStorageKey(), JSON.stringify(profile));
+  if (state.currentUser && profile.name) {
+    state.currentUser.name = profile.name;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(state.currentUser));
+  }
+}
+
+function matchesCurrentUser(record) {
+  const currentEmail = (state.currentUser?.email || "").trim().toLowerCase();
+  const recordEmail = (record?.requester_email || "").trim().toLowerCase();
+
+  if (currentEmail && recordEmail) {
+    return recordEmail === currentEmail;
+  }
+
+  // Fallback only for older records saved before requester_email existed
+  if (!recordEmail) {
+    const profile = loadUserProfile();
+    const candidates = [profile.name, state.currentUser?.name]
+      .map((n) => (n || "").trim().toLowerCase())
+      .filter(Boolean);
+    const target = (record?.patient_name || record?.requester_name || "").trim().toLowerCase();
+    return (
+      Boolean(target) &&
+      candidates.some((c) => target === c || target.includes(c) || c.includes(target))
+    );
+  }
+
+  return false;
+}
+
+function renderProfileRecords() {
+  const apptContainer = document.getElementById("profileAppointmentsList");
+  const medContainer = document.getElementById("profileMedicalList");
+  const volContainer = document.getElementById("profileVolunteerList");
+  if (!apptContainer || !medContainer || !volContainer) return;
+
+  const myAppts = state.data.appointments.filter((a) => matchesCurrentUser(a));
+  const myMed = state.data.medical_requests.filter((r) => matchesCurrentUser(r));
+  const myVol = state.data.volunteer_tasks.filter((t) => matchesCurrentUser(t));
+
+  apptContainer.innerHTML = myAppts.length
+    ? myAppts
+        .map(
+          (a) => `
+          <div class="item-card">
+            <div class="item-top">
+              <div>
+                <p class="item-title">${escapeHtml(a.patient_name)} — ${escapeHtml(a.provider_name)} (${escapeHtml(a.slot)})</p>
+                <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · ${escapeHtml(a.reason)}</p>
+              </div>
+              <span class="${badgeClass(a.status)}">${escapeHtml(a.status)}</span>
+            </div>
+          </div>`
+        )
+        .join("")
+    : `<p class="muted">No appointments booked under your account yet.</p>`;
+
+  medContainer.innerHTML = myMed.length
+    ? myMed
+        .map(
+          (r) => `
+          <div class="item-card">
+            <div class="item-top">
+              <div>
+                <p class="item-title">${escapeHtml(r.category)}${r.blood_group ? ` (${escapeHtml(r.blood_group)})` : ""} — ${escapeHtml(r.requester_name)}</p>
+                <p class="item-meta">${escapeHtml(r.item_or_need)} · Area: ${escapeHtml(r.location)}</p>
+              </div>
+              <span class="${badgeClass(r.status)}">${escapeHtml(r.status)}</span>
+            </div>
+          </div>`
+        )
+        .join("")
+    : `<p class="muted">No medical or blood requests submitted under your account yet.</p>`;
+
+  volContainer.innerHTML = myVol.length
+    ? myVol
+        .map(
+          (t) => `
+          <div class="item-card">
+            <div class="item-top">
+              <div>
+                <p class="item-title">${escapeHtml(t.support_type)} — ${escapeHtml(t.requester_name)} (${escapeHtml(t.preferred_time)})</p>
+                <p class="item-meta">${escapeHtml(t.details)} · Area: ${escapeHtml(t.location)}</p>
+                <p class="item-meta">Progress: <strong>${escapeHtml(t.progress_note)}</strong></p>
+              </div>
+              <span class="${badgeClass(t.status)}">${escapeHtml(t.status)}</span>
+            </div>
+          </div>`
+        )
+        .join("")
+    : `<p class="muted">No volunteer assistance requests submitted under your account yet.</p>`;
+}
+
+function openProfileModal() {
+  const profile = loadUserProfile();
+  profileNameInput.value = profile.name;
+  profileAgeInput.value = profile.age;
+  profileBloodGroupInput.value = profile.bloodGroup;
+  renderProfileRecords();
+  profileModal?.classList.remove("hidden");
+}
+
+openProfileBtn?.addEventListener("click", openProfileModal);
+authStatusText?.addEventListener("click", () => {
+  if (currentRole() === "user") openProfileModal();
+});
+closeProfileBtn?.addEventListener("click", () => profileModal?.classList.add("hidden"));
+profileModal?.addEventListener("click", (e) => {
+  if (e.target === profileModal) profileModal.classList.add("hidden");
+});
+
+profileForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const updated = {
+    name: profileNameInput.value.trim(),
+    age: profileAgeInput.value.trim(),
+    bloodGroup: profileBloodGroupInput.value,
   };
-}
-
-function renderCarePlanHtml(care, compact = false) {
-  return `
-    <div class="care-box ${compact ? "care-box-compact" : ""}">
-      <div class="care-box-head">
-        <strong>Post-Booking Care &amp; Arrival Guide</strong>
-        <span class="arrival-pill">Arrive by: ${escapeHtml(care.arrivalLabel)}</span>
-      </div>
-      <div class="care-grid">
-        <div>
-          <p class="care-title">Necessities to Bring</p>
-          <ul class="care-list">
-            ${care.essentials.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}
-          </ul>
-        </div>
-        <div>
-          <p class="care-title">Waiting-Time &amp; Comfort Tips</p>
-          <ul class="care-list">
-            ${care.waitingTips.map((tip) => `<li>${escapeHtml(tip)}</li>`).join("")}
-          </ul>
-        </div>
-      </div>
-    </div>
-  `;
-}
+  saveUserProfile(updated);
+  applyAuthAndRoleUI();
+  renderProfileRecords();
+  showFeedback("Profile saved (Name, Age, Blood Group).");
+});
 
 // --- Tab & Filter Helpers ---
 function setActiveTab(tab) {
@@ -239,10 +275,19 @@ function setCurrentUser(user, { applyDefaults = false } = {}) {
 
 function applyAuthAndRoleUI() {
   const role = currentRole();
+  const isUser = role === "user";
 
   if (state.currentUser) {
     const label = ROLE_LABELS[role] || role;
-    authStatusText.textContent = `${state.currentUser.name} · ${label}`;
+    if (isUser) {
+      const p = loadUserProfile();
+      const extras = [p.bloodGroup ? `Blood: ${p.bloodGroup}` : "", p.age ? `Age: ${p.age}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+      authStatusText.textContent = `${p.name || state.currentUser.name} · ${label}${extras ? ` (${extras})` : ""}`;
+    } else {
+      authStatusText.textContent = `${state.currentUser.name} · ${label}`;
+    }
     openLoginBtn.classList.add("hidden");
     logoutBtn.classList.remove("hidden");
   } else {
@@ -251,45 +296,77 @@ function applyAuthAndRoleUI() {
     logoutBtn.classList.add("hidden");
   }
 
-  const showUserForms = role === "user";
+  openProfileBtn?.classList.toggle("hidden", !isUser);
+  if (authStatusText) {
+    authStatusText.style.cursor = isUser ? "pointer" : "default";
+  }
+
+  // Hide top stats strip for User / Patient
+  const statsGrid = document.getElementById("statsGrid");
+  statsGrid?.classList.toggle("hidden", isUser);
+
+  const showUserForms = isUser;
   document.querySelectorAll(".user-only-block").forEach((block) => {
     block.classList.toggle("hidden", !showUserForms);
   });
 
+  // Hide shared trackers/boards from User view; place Matching Donors to the right of Submit Medical Request
+  const apptTrackerCard = document.getElementById("appointmentTrackerCard");
+  const submittedRequestsCard = document.getElementById("submittedRequestsCard");
+  const matchingDonorsCard = document.getElementById("matchingDonorsCard");
+  const volunteerBoardCard = document.getElementById("volunteerBoardCard");
+  const medGrid = submittedRequestsCard?.parentElement;
+
+  apptTrackerCard?.classList.toggle("hidden", isUser);
+  submittedRequestsCard?.classList.toggle("hidden", isUser);
+  volunteerBoardCard?.classList.toggle("hidden", isUser);
+
+  if (medGrid && matchingDonorsCard && submittedRequestsCard) {
+    if (isUser) {
+      submittedRequestsCard.insertAdjacentElement("afterend", matchingDonorsCard);
+    } else {
+      medGrid.appendChild(matchingDonorsCard);
+    }
+  }
+
   if (role === "doctor") {
-    document.getElementById("apptRoleHint").textContent =
-      "Doctor workspace: confirm pending requests, check in patients, or update availability.";
-    document.getElementById("medRoleHint").textContent =
-      "Doctor workspace: coordinate urgent blood and medical requests.";
-    document.getElementById("volRoleHint").textContent =
-      "Doctor workspace: view community follow-up and transport support.";
+    const el1 = document.getElementById("apptRoleHint");
+    const el2 = document.getElementById("medRoleHint");
+    const el3 = document.getElementById("volRoleHint");
+    if (el1) el1.textContent = "Doctor workspace: confirm pending requests, check in patients, or update availability.";
+    if (el2) el2.textContent = "Doctor workspace: coordinate urgent blood and medical requests.";
+    if (el3) el3.textContent = "Doctor workspace: view community follow-up and transport support.";
   } else if (role === "volunteer") {
-    document.getElementById("apptRoleHint").textContent =
-      "Volunteer workspace: check scheduled clinic appointments and arrival windows.";
-    document.getElementById("medRoleHint").textContent =
-      "Volunteer workspace: match or fulfill open blood and medical requests.";
-    document.getElementById("volRoleHint").textContent =
-      "Volunteer workspace: accept pending tasks, post progress, and complete requests.";
-  } else if (role === "user") {
-    document.getElementById("apptRoleHint").textContent =
-      "User view: book a slot to see your arrival time, checklist, and waiting tips.";
-    document.getElementById("medRoleHint").textContent =
-      "User view: submit blood/medicine requests and track matching progress.";
-    document.getElementById("volRoleHint").textContent =
-      "User view: post community help requests and track volunteer assignment.";
+    const el1 = document.getElementById("apptRoleHint");
+    const el2 = document.getElementById("medRoleHint");
+    const el3 = document.getElementById("volRoleHint");
+    if (el1) el1.textContent = "Volunteer workspace: check scheduled clinic appointments.";
+    if (el2) el2.textContent = "Volunteer workspace: match or fulfill open blood and medical requests.";
+    if (el3) el3.textContent = "Volunteer workspace: accept pending tasks, post progress, and complete requests.";
+  } else if (isUser) {
+    const el1 = document.getElementById("apptRoleHint");
+    const el2 = document.getElementById("medRoleHint");
+    const el3 = document.getElementById("volRoleHint");
+    if (el1) el1.textContent = "User view: pick an open doctor slot to book.";
+    if (el2) el2.textContent = "User view: submit blood/medicine requests or filter matching donors.";
+    if (el3) el3.textContent = "User view: post community help requests.";
   } else {
-    document.getElementById("apptRoleHint").textContent =
-      "Guest view: log in as a User to book appointments, or as a Doctor to manage statuses.";
-    document.getElementById("medRoleHint").textContent =
-      "Guest view: log in as a User to post requests, or as a Doctor/Volunteer to update status.";
-    document.getElementById("volRoleHint").textContent =
-      "Guest view: log in as a User to post help requests, or as a Volunteer to manage tasks.";
+    const el1 = document.getElementById("apptRoleHint");
+    const el2 = document.getElementById("medRoleHint");
+    const el3 = document.getElementById("volRoleHint");
+    if (el1) el1.textContent = "Guest view: log in as a User to book appointments, or as a Doctor to manage statuses.";
+    if (el2) el2.textContent = "Guest view: log in as a User to post requests, or as a Doctor/Volunteer to update status.";
+    if (el3) el3.textContent = "Guest view: log in as a User to post help requests, or as a Volunteer to manage tasks.";
   }
 
   renderDoctorAvailabilityAndDisruptions();
   renderAppointments();
   renderMedicalRequests();
   renderVolunteerTasks();
+
+  if (!profileModal?.classList.contains("hidden")) {
+    renderProfileRecords();
+  }
 }
 
 openLoginBtn.addEventListener("click", () => {
@@ -384,9 +461,9 @@ async function loadState() {
 
 function renderStats() {
   const role = currentRole();
-  const appts = state.data.appointments || [];
-  const medReqs = state.data.medical_requests || [];
-  const volTasks = state.data.volunteer_tasks || [];
+  const appts = state.data.appointments;
+  const medReqs = state.data.medical_requests;
+  const volTasks = state.data.volunteer_tasks;
 
   const activeAppts = appts.filter(
     (a) => a.status !== "Cancelled" && a.status !== "Disrupted — Doctor Unavailable"
@@ -574,10 +651,15 @@ window.startReschedule = function (apptId) {
   document.getElementById("reschedulePanel").scrollIntoView({ behavior: "smooth" });
 };
 
+window.toggleCarePlan = function (apptId) {
+  state.expandedCare[apptId] = !state.expandedCare[apptId];
+  renderAppointments();
+};
+
 // --- 1. Healthcare Services & Appointments ---
 function renderProviders() {
   const container = document.getElementById("providersList");
-  const list = state.data.providers || [];
+  const list = state.data.providers;
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No matching doctors or clinics found.</p>`;
@@ -643,7 +725,7 @@ function populateBookingDropdowns() {
 function syncSlotsForSelectedProvider() {
   const provId = Number(document.getElementById("bookingProvider").value);
   const slotSelect = document.getElementById("bookingSlot");
-  const prov = (state.data.all_providers || []).find((p) => p.id === provId);
+  const prov = state.data.all_providers.find((p) => p.id === provId);
   const slots = prov && prov.is_available !== false ? prov.slots : [];
 
   if (!slots.length) {
@@ -663,13 +745,13 @@ window.selectSlot = function (providerId, slot) {
   document.getElementById("bookingProvider").value = String(providerId);
   syncSlotsForSelectedProvider();
   document.getElementById("bookingSlot").value = slot;
-  document.getElementById("patientName").focus();
-  showFeedback(`Selected ${slot} slot—enter patient name and confirm booking.`);
-};
-
-window.toggleCarePlan = function (apptId) {
-  state.expandedCare[apptId] = !state.expandedCare[apptId];
-  renderAppointments();
+  const patientInput = document.getElementById("patientName");
+  if (!patientInput.value.trim()) {
+    const profile = loadUserProfile();
+    if (profile.name) patientInput.value = profile.name;
+  }
+  patientInput.focus();
+  showFeedback(`Selected ${slot} slot—confirm patient name and book.`);
 };
 
 document.getElementById("bookingProvider").addEventListener("change", syncSlotsForSelectedProvider);
@@ -684,6 +766,7 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
   const payload = {
     provider_id: Number(document.getElementById("bookingProvider").value),
     patient_name: document.getElementById("patientName").value.trim(),
+    requester_email: state.currentUser?.email || "",
     slot: document.getElementById("bookingSlot").value,
     reason: document.getElementById("bookingReason").value.trim(),
   };
@@ -705,19 +788,14 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
   }
 
   const appt = data.appointment;
-  await loadState();
-
-  const care = buildCarePlan(appt);
-  state.expandedCare[appt.id] = true;
-  renderAppointments();
-
   const box = document.getElementById("bookingConfirmationBox");
   box.classList.remove("hidden");
+  const care = typeof buildCarePlan === "function" ? buildCarePlan(appt) : null;
   box.innerHTML = `
-    <strong>Booking Confirmed (#${escapeHtml(appt.id)})</strong><br />
+    <strong>Slot Held (#${appt.id})</strong><br />
     Patient: <strong>${escapeHtml(appt.patient_name)}</strong> with <strong>${escapeHtml(appt.provider_name)}</strong> (${escapeHtml(appt.facility)})<br />
     Slot: <strong>${escapeHtml(appt.slot)}</strong> · Status: <strong>${escapeHtml(appt.status)}</strong>
-    ${renderCarePlanHtml(care, true)}
+    ${care && typeof renderCarePlanHtml === "function" ? renderCarePlanHtml(care, true) : ""}
   `;
 
   document.getElementById("patientName").value = "";
@@ -729,7 +807,7 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
 function renderAppointments() {
   const container = document.getElementById("appointmentsList");
   const role = currentRole();
-  let list = state.data.appointments || [];
+  let list = state.data.appointments;
 
   if (role === "doctor" && state.currentUser?.provider_id) {
     const mine = list.filter((a) => Number(a.provider_id) === Number(state.currentUser.provider_id));
@@ -751,16 +829,34 @@ function renderAppointments() {
       const canRescheduleUser = role === "user" && isDisrupted;
       const canDeleteCompleted = isCompleted && (role === "doctor" || role === "user");
 
+      const care = typeof buildCarePlan === "function" ? buildCarePlan(a) : null;
+      const isOpen = Boolean(state.expandedCare?.[a.id]);
+
       return `
       <div class="item-card">
         <div class="item-top">
           <div>
             <p class="item-title">${escapeHtml(a.patient_name)} → ${escapeHtml(a.provider_name)}</p>
             <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · Slot: <strong>${escapeHtml(a.slot)}</strong></p>
+            ${
+              care?.arrivalLabel
+                ? `<p class="item-meta">Recommended Arrival: <strong>${escapeHtml(care.arrivalLabel)}</strong></p>`
+                : ""
+            }
             <p class="item-meta">Purpose: ${escapeHtml(a.reason)}</p>
           </div>
           <span class="${isDisrupted ? "badge badge-urgent" : badgeClass(a.status)}">${escapeHtml(a.status)}</span>
         </div>
+        ${
+          care && typeof renderCarePlanHtml === "function"
+            ? `<div class="action-row">
+                <button class="btn-secondary" type="button" onclick="toggleCarePlan(${a.id})">
+                  ${isOpen ? "Hide Care & Arrival Guide" : "Post-Booking Care & Arrival Guide"}
+                </button>
+               </div>
+               ${isOpen ? renderCarePlanHtml(care, false) : ""}`
+            : ""
+        }
         ${
           canManageDoctor || canRescheduleUser || canDeleteCompleted
             ? `<div class="action-row">
@@ -794,6 +890,7 @@ function renderAppointments() {
     })
     .join("");
 }
+
 window.deleteCompletedAppt = async function (id) {
   const res = await fetch(`/api/appointments/${id}`, {
     method: "DELETE",
@@ -833,6 +930,7 @@ document.getElementById("medRequestForm").addEventListener("submit", async (e) =
 
   const payload = {
     requester_name: document.getElementById("medRequester").value.trim(),
+    requester_email: state.currentUser?.email || "",
     category: document.getElementById("medCategory").value,
     blood_group: document.getElementById("medBloodGroup").value,
     location: document.getElementById("medLocation").value,
@@ -859,7 +957,7 @@ document.getElementById("medRequestForm").addEventListener("submit", async (e) =
 
 function renderAssistanceProviders() {
   const container = document.getElementById("assistanceProvidersList");
-  const list = state.data.assistance_providers || [];
+  const list = state.data.assistance_providers;
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No matching donors or assistance desks for this filter.</p>`;
@@ -885,9 +983,10 @@ function renderAssistanceProviders() {
 
 function renderMedicalRequests() {
   const container = document.getElementById("medicalRequestsList");
+  if (!container) return;
   const role = currentRole();
   const canUpdateMed = role === "doctor" || role === "volunteer";
-  const list = state.data.medical_requests || [];
+  const list = state.data.medical_requests;
 
   if (!list.length) {
     container.innerHTML = `<p class="muted">No medical or blood requests submitted yet.</p>`;
@@ -963,7 +1062,6 @@ window.deleteClosedMedReq = async function (id) {
   await loadState();
 };
 
-
 // --- 3. Community Support & Volunteer Assistance ---
 document.getElementById("volunteerForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -974,6 +1072,7 @@ document.getElementById("volunteerForm").addEventListener("submit", async (e) =>
 
   const payload = {
     requester_name: document.getElementById("volRequester").value.trim(),
+    requester_email: state.currentUser?.email || "",
     support_type: document.getElementById("volSupportType").value,
     location: document.getElementById("volLocation").value,
     preferred_time: document.getElementById("volTime").value.trim(),
@@ -1006,8 +1105,9 @@ document.querySelectorAll("[data-vol-filter]").forEach((btn) => {
 
 function renderVolunteerTasks() {
   const container = document.getElementById("volunteerTasksList");
+  if (!container) return;
   const role = currentRole();
-  let list = state.data.volunteer_tasks || [];
+  let list = state.data.volunteer_tasks;
 
   if (state.volFilter === "Active") {
     list = list.filter((t) => t.status !== "Completed");
@@ -1069,8 +1169,6 @@ function renderVolunteerTasks() {
     .join("");
 }
 
-
-
 window.updateVolTask = async function (id, status, volunteerName, note) {
   const res = await fetch(`/api/volunteer-tasks/${id}`, {
     method: "PATCH",
@@ -1104,12 +1202,11 @@ window.deleteCompletedVolTask = async function (id) {
   await loadState();
 };
 
-
-
 // --- Filter Listeners ---
 ["providerSearch", "specializationFilter", "locationFilter", "donorBloodFilter", "donorLocationFilter"].forEach(
   (id) => {
     const el = document.getElementById(id);
+    if (!el) return;
     el.addEventListener("input", loadState);
     el.addEventListener("change", loadState);
   }
