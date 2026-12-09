@@ -32,10 +32,16 @@ def init_db():
             facility VARCHAR(150) NOT NULL,
             location VARCHAR(120) NOT NULL,
             slots_json TEXT NOT NULL
+            
         )
         """
     )
-
+    try:
+        cur.execute(
+            "ALTER TABLE providers ADD COLUMN is_available TINYINT(1) NOT NULL DEFAULT 1"
+        )
+    except Exception:
+        pass
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS appointments (

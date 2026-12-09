@@ -38,6 +38,16 @@ class AppointmentStatusUpdate(BaseModel):
     status: str
 
 
+class ProviderAvailabilityUpdate(BaseModel):
+    is_available: bool
+
+
+class RescheduleAppointmentRequest(BaseModel):
+    provider_id: int
+    slot: str
+    reason: Optional[str] = ""
+
+
 class MedicalRequestCreate(BaseModel):
     requester_name: str
     category: str
@@ -85,6 +95,7 @@ def serialize_provider(row):
         "specialization": row["specialization"],
         "facility": row["facility"],
         "location": row["location"],
+        "is_available": bool(row.get("is_available", 1)),
         "slots": json.loads(row["slots_json"]),
     }
 
@@ -212,6 +223,11 @@ def create_appointment(
         conn.close()
         raise HTTPException(status_code=404, detail="Provider not found")
 
+    if not bool(prov.get("is_available", 1)):
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Doctor is currently unavailable")
+
     slots = json.loads(prov["slots_json"])
     if payload.slot not in slots:
         cur.close()
@@ -227,7 +243,7 @@ def create_appointment(
     cur.execute(
         """
         INSERT INTO appointments (provider_id, patient_name, slot, reason, status)
-        VALUES (%s, %s, %s, %s, 'Confirmed')
+        VALUES (%s, %s, %s, %s, 'Pending')
         """,
         (
             payload.provider_id,
@@ -252,7 +268,7 @@ def create_appointment(
     cur.close()
     conn.close()
 
-    return {"message": "Appointment confirmed", "appointment": created}
+    return {"message": "Appointment requested — awaiting doctor confirmation", "appointment": created}
 
 
 @app.patch("/api/appointments/{appt_id}")
@@ -263,7 +279,14 @@ def update_appointment_status(
 ):
     require_role(x_user_role, {"doctor", "user"})
 
-    allowed = {"Confirmed", "Checked-In", "Completed", "Cancelled"}
+    allowed = {
+        "Pending",
+        "Confirmed",
+        "Checked-In",
+        "Completed",
+        "Cancelled",
+        "Disrupted — Doctor Unavailable",
+    }
     if payload.status not in allowed:
         raise HTTPException(status_code=400, detail="Invalid status")
 
@@ -295,6 +318,170 @@ def update_appointment_status(
     cur.close()
     conn.close()
     return {"appointment": updated}
+
+@app.delete("/api/appointments/{appt_id}")
+def delete_completed_appointment(
+    appt_id: int,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"doctor", "user"})
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM appointments WHERE id = %s", (appt_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    if row["status"] != "Completed":
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=400,
+            detail="Only Completed appointments can be deleted",
+        )
+
+    cur.execute("DELETE FROM appointments WHERE id = %s", (appt_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    return {"message": "Completed appointment deleted", "id": appt_id}
+
+
+@app.patch("/api/providers/{provider_id}/availability")
+def update_provider_availability(
+    provider_id: int,
+    payload: ProviderAvailabilityUpdate,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"doctor"})
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM providers WHERE id = %s", (provider_id,))
+    prov = cur.fetchone()
+    if not prov:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Provider not found")
+
+    avail_int = 1 if payload.is_available else 0
+    try:
+        cur.execute(
+            "UPDATE providers SET is_available = %s WHERE id = %s",
+            (avail_int, provider_id),
+        )
+    except Exception:
+        pass
+
+    affected_count = 0
+    if not payload.is_available:
+        cur.execute(
+            """
+            SELECT id FROM appointments
+            WHERE provider_id = %s AND status IN ('Pending', 'Confirmed', 'Checked-In')
+            """,
+            (provider_id,),
+        )
+        affected_rows = cur.fetchall()
+        affected_count = len(affected_rows)
+        if affected_count:
+            cur.execute(
+                """
+                UPDATE appointments
+                SET status = 'Disrupted — Doctor Unavailable'
+                WHERE provider_id = %s AND status IN ('Pending', 'Confirmed', 'Checked-In')
+                """,
+                (provider_id,),
+            )
+
+    conn.commit()
+    cur.execute("SELECT * FROM providers WHERE id = %s", (provider_id,))
+    updated_prov = cur.fetchone()
+    cur.close()
+    conn.close()
+
+    return {
+        "provider": serialize_provider(updated_prov),
+        "affected_appointments": affected_count,
+    }
+
+
+@app.post("/api/appointments/{appt_id}/reschedule")
+def reschedule_appointment(
+    appt_id: int,
+    payload: RescheduleAppointmentRequest,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"user"})
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+
+    cur.execute("SELECT * FROM appointments WHERE id = %s", (appt_id,))
+    old_appt = cur.fetchone()
+    if not old_appt:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    cur.execute("SELECT * FROM providers WHERE id = %s", (payload.provider_id,))
+    new_prov = cur.fetchone()
+    if not new_prov:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Target provider not found")
+
+    if not bool(new_prov.get("is_available", 1)):
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Target doctor is currently unavailable")
+
+    slots = json.loads(new_prov["slots_json"])
+    if payload.slot not in slots:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=400, detail="Selected slot is no longer available")
+
+    updated_slots = [s for s in slots if s != payload.slot]
+    cur.execute(
+        "UPDATE providers SET slots_json = %s WHERE id = %s",
+        (json.dumps(updated_slots), payload.provider_id),
+    )
+
+    cur.execute(
+        "UPDATE appointments SET status = 'Cancelled' WHERE id = %s",
+        (appt_id,),
+    )
+
+    reason_text = (payload.reason or old_appt["reason"] or "Rescheduled Consultation").strip()
+    cur.execute(
+        """
+        INSERT INTO appointments (provider_id, patient_name, slot, reason, status)
+        VALUES (%s, %s, %s, %s, 'Pending')
+        """,
+        (payload.provider_id, old_appt["patient_name"], payload.slot, reason_text),
+    )
+    new_id = cur.lastrowid
+    conn.commit()
+
+    cur.execute(
+        """
+        SELECT a.*, p.name AS provider_name, p.specialization, p.facility, p.location
+        FROM appointments a
+        JOIN providers p ON a.provider_id = p.id
+        WHERE a.id = %s
+        """,
+        (new_id,),
+    )
+    created = cur.fetchone()
+    cur.close()
+    conn.close()
+
+    return {"message": "Appointment rescheduled", "appointment": created}
 
 
 @app.post("/api/medical-requests")
@@ -364,6 +551,37 @@ def update_medical_request(
     cur.close()
     conn.close()
     return {"request": updated}
+
+@app.delete("/api/medical-requests/{req_id}")
+def delete_closed_medical_request(
+    req_id: int,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"volunteer", "doctor"})
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM medical_requests WHERE id = %s", (req_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Medical request not found")
+
+    if row["status"] != "Closed":
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=400,
+            detail="Only Closed medical requests can be deleted",
+        )
+
+    cur.execute("DELETE FROM medical_requests WHERE id = %s", (req_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    return {"message": "Closed medical request deleted", "id": req_id}
 
 
 @app.post("/api/volunteer-tasks")
@@ -441,3 +659,35 @@ def update_volunteer_task(
     cur.close()
     conn.close()
     return {"task": updated}
+
+
+@app.delete("/api/volunteer-tasks/{task_id}")
+def delete_completed_volunteer_task(
+    task_id: int,
+    x_user_role: Optional[str] = Header(default=None),
+):
+    require_role(x_user_role, {"volunteer", "user"})
+
+    conn = get_connection()
+    cur = conn.cursor(dictionary=True)
+    cur.execute("SELECT * FROM volunteer_tasks WHERE id = %s", (task_id,))
+    row = cur.fetchone()
+    if not row:
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Volunteer task not found")
+
+    if row["status"] != "Completed":
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=400,
+            detail="Only Completed volunteer tasks can be deleted",
+        )
+
+    cur.execute("DELETE FROM volunteer_tasks WHERE id = %s", (task_id,))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    return {"message": "Completed volunteer task deleted", "id": task_id}

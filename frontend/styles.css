@@ -547,7 +547,8 @@ textarea:focus {
   color: var(--warn-text);
 }
 
-.badge-urgent {
+.badge-urgent,
+.badge-disrupted-doctor-unavailable {
   background: var(--urgent-bg);
   color: var(--urgent-text);
 }

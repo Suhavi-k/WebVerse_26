@@ -82,6 +82,8 @@ const state = {
   },
 };
 
+let activeRescheduleApptId = null;
+
 // --- DOM Elements ---
 const authStatusText = document.getElementById("authStatusText");
 const openLoginBtn = document.getElementById("openLoginBtn");
@@ -117,7 +119,7 @@ function showFeedback(msg) {
 }
 
 function badgeClass(status) {
-  const s = (status || "").toLowerCase().replace(/\s+/g, "-");
+  const s = (status || "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return `badge badge-${s}`;
 }
 
@@ -256,7 +258,7 @@ function applyAuthAndRoleUI() {
 
   if (role === "doctor") {
     document.getElementById("apptRoleHint").textContent =
-      "Doctor workspace: check in patients, complete visits, or cancel slots.";
+      "Doctor workspace: confirm pending requests, check in patients, or update availability.";
     document.getElementById("medRoleHint").textContent =
       "Doctor workspace: coordinate urgent blood and medical requests.";
     document.getElementById("volRoleHint").textContent =
@@ -284,6 +286,7 @@ function applyAuthAndRoleUI() {
       "Guest view: log in as a User to post help requests, or as a Volunteer to manage tasks.";
   }
 
+  renderDoctorAvailabilityAndDisruptions();
   renderAppointments();
   renderMedicalRequests();
   renderVolunteerTasks();
@@ -306,6 +309,7 @@ loginModal.addEventListener("click", (e) => {
 });
 
 logoutBtn.addEventListener("click", () => {
+  activeRescheduleApptId = null;
   setCurrentUser(null, { applyDefaults: true });
   showFeedback("Signed out. You are now browsing as Guest.");
 });
@@ -384,9 +388,11 @@ function renderStats() {
   const medReqs = state.data.medical_requests || [];
   const volTasks = state.data.volunteer_tasks || [];
 
-  const activeAppts = appts.filter((a) => a.status !== "Cancelled").length;
-  const doneOrCheckedAppts = appts.filter(
-    (a) => a.status === "Checked-In" || a.status === "Completed"
+  const activeAppts = appts.filter(
+    (a) => a.status !== "Cancelled" && a.status !== "Disrupted — Doctor Unavailable"
+  ).length;
+  const disruptedAppts = appts.filter(
+    (a) => a.status === "Disrupted — Doctor Unavailable"
   ).length;
   const openMed = medReqs.filter((r) => r.status === "Open" || r.status === "Matching").length;
   const urgentMed = medReqs.filter(
@@ -400,8 +406,8 @@ function renderStats() {
   if (role === "doctor") {
     document.getElementById("statLabel1").textContent = "Active Clinic Appointments";
     document.getElementById("statVal1").textContent = activeAppts;
-    document.getElementById("statLabel2").textContent = "Checked-In / Completed";
-    document.getElementById("statVal2").textContent = doneOrCheckedAppts;
+    document.getElementById("statLabel2").textContent = "Affected / Disrupted Bookings";
+    document.getElementById("statVal2").textContent = disruptedAppts;
     document.getElementById("statLabel3").textContent = "Urgent Medical Requests";
     document.getElementById("statVal3").textContent = urgentMed;
     document.getElementById("statLabel4").textContent = "Open Blood & Medical Aid";
@@ -418,14 +424,155 @@ function renderStats() {
   } else {
     document.getElementById("statLabel1").textContent = "Scheduled Appointments";
     document.getElementById("statVal1").textContent = activeAppts;
-    document.getElementById("statLabel2").textContent = "Active Blood & Medical Requests";
-    document.getElementById("statVal2").textContent = openMed;
+    document.getElementById("statLabel2").textContent = "Disrupted Appointments";
+    document.getElementById("statVal2").textContent = disruptedAppts;
     document.getElementById("statLabel3").textContent = "Active Volunteer Tasks";
     document.getElementById("statVal3").textContent = activeVol;
     document.getElementById("statLabel4").textContent = "Completed Support";
     document.getElementById("statVal4").textContent = doneVol;
   }
 }
+
+// --- Doctor Availability & Phase 2 Disruption Rescheduling ---
+function getActiveDoctorProvider() {
+  if (currentRole() !== "doctor") return null;
+  if (state.currentUser?.provider_id) {
+    return (
+      state.data.all_providers.find(
+        (p) => Number(p.id) === Number(state.currentUser.provider_id)
+      ) || state.data.all_providers[0] || null
+    );
+  }
+  return state.data.all_providers[0] || null;
+}
+
+function renderDoctorAvailabilityAndDisruptions() {
+  const role = currentRole();
+  const docBar = document.getElementById("doctorAvailabilityBar");
+  const docText = document.getElementById("doctorAvailStatusText");
+  const disruptionBanner = document.getElementById("disruptionBanner");
+  const reschedulePanel = document.getElementById("reschedulePanel");
+
+  const doc = getActiveDoctorProvider();
+  if (role === "doctor" && doc) {
+    docBar.classList.remove("hidden");
+    docText.textContent = `${doc.name} (${doc.facility}) — ${
+      doc.is_available === false ? "UNAVAILABLE (new bookings paused)" : "Available for slots"
+    }`;
+  } else {
+    docBar.classList.add("hidden");
+  }
+
+  const disrupted = state.data.appointments.filter(
+    (a) => a.status === "Disrupted — Doctor Unavailable"
+  );
+
+  if (disrupted.length) {
+    disruptionBanner.classList.remove("hidden");
+    disruptionBanner.textContent = `Alert: ${disrupted.length} appointment(s) marked "Disrupted — Doctor Unavailable". Select another available doctor or slot to reschedule.`;
+  } else {
+    disruptionBanner.classList.add("hidden");
+  }
+
+  if (role === "user" && disrupted.length) {
+    const target =
+      disrupted.find((a) => Number(a.id) === Number(activeRescheduleApptId)) || disrupted[0];
+    activeRescheduleApptId = target.id;
+    reschedulePanel.classList.remove("hidden");
+    document.getElementById("rescheduleTargetInfo").textContent =
+      `Rescheduling #${target.id} (${target.patient_name}, previously ${target.slot}) — old active booking will be closed.`;
+
+    const availableProvs = state.data.all_providers.filter(
+      (p) => p.is_available !== false && p.slots.length > 0
+    );
+    const provSel = document.getElementById("rescheduleProviderSelect");
+    provSel.innerHTML = availableProvs.length
+      ? availableProvs
+          .map(
+            (p) =>
+              `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.slots.length)} slots)</option>`
+          )
+          .join("")
+      : `<option value="">No available doctors with open slots</option>`;
+
+    syncRescheduleSlots();
+  } else {
+    reschedulePanel.classList.add("hidden");
+  }
+}
+
+function syncRescheduleSlots() {
+  const provId = Number(document.getElementById("rescheduleProviderSelect").value);
+  const slotSel = document.getElementById("rescheduleSlotSelect");
+  const prov = state.data.all_providers.find((p) => p.id === provId);
+  const slots = prov ? prov.slots : [];
+  slotSel.innerHTML = slots.length
+    ? slots.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("")
+    : `<option value="">No slots available</option>`;
+}
+
+document.getElementById("rescheduleProviderSelect").addEventListener("change", syncRescheduleSlots);
+
+document.getElementById("confirmRescheduleBtn").addEventListener("click", async () => {
+  const providerId = Number(document.getElementById("rescheduleProviderSelect").value);
+  const slot = document.getElementById("rescheduleSlotSelect").value;
+  if (!activeRescheduleApptId || !providerId || !slot) {
+    showFeedback("Select an available doctor and slot first.");
+    return;
+  }
+
+  const res = await fetch(`/api/appointments/${activeRescheduleApptId}/reschedule`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ provider_id: providerId, slot }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not reschedule appointment.");
+    return;
+  }
+
+  activeRescheduleApptId = null;
+  showFeedback(
+    `Rescheduled to ${data.appointment.provider_name} at ${data.appointment.slot} (Pending confirmation).`
+  );
+  await loadState();
+});
+
+async function setDoctorAvailability(isAvailable) {
+  const doc = getActiveDoctorProvider();
+  if (!doc) {
+    showFeedback("Sign in as a Doctor to change availability.");
+    return;
+  }
+  const res = await fetch(`/api/providers/${doc.id}/availability`, {
+    method: "PATCH",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ is_available: isAvailable }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not update availability.");
+    return;
+  }
+  if (!isAvailable) {
+    showFeedback(
+      `${doc.name} marked Unavailable. ${data.affected_appointments} appointment(s) marked Disrupted.`
+    );
+  } else {
+    showFeedback(`${doc.name} is now marked Available.`);
+  }
+  await loadState();
+}
+
+document.getElementById("markDocAvailableBtn").addEventListener("click", () => setDoctorAvailability(true));
+document.getElementById("markDocUnavailableBtn").addEventListener("click", () => setDoctorAvailability(false));
+
+window.startReschedule = function (apptId) {
+  activeRescheduleApptId = apptId;
+  renderDoctorAvailabilityAndDisruptions();
+  document.getElementById("reschedulePanel").scrollIntoView({ behavior: "smooth" });
+};
 
 // --- 1. Healthcare Services & Appointments ---
 function renderProviders() {
@@ -438,19 +585,26 @@ function renderProviders() {
   }
 
   container.innerHTML = list
-    .map(
-      (p) => `
+    .map((p) => {
+      const unavailable = p.is_available === false;
+      return `
       <div class="item-card">
         <div class="item-top">
           <div>
             <p class="item-title">${escapeHtml(p.name)} — ${escapeHtml(p.specialization)}</p>
             <p class="item-meta">${escapeHtml(p.facility)} · ${escapeHtml(p.location)}</p>
           </div>
-          <span class="badge badge-confirmed">${p.slots.length} slots open</span>
+          ${
+            unavailable
+              ? `<span class="badge badge-urgent">Doctor Unavailable</span>`
+              : `<span class="badge badge-confirmed">${p.slots.length} slots open</span>`
+          }
         </div>
         <div class="slots-row">
           ${
-            p.slots.length
+            unavailable
+              ? `<span class="item-meta">Temporarily unavailable for new bookings</span>`
+              : p.slots.length
               ? p.slots
                   .map(
                     (slot) =>
@@ -461,24 +615,26 @@ function renderProviders() {
           }
         </div>
       </div>
-    `
-    )
+    `;
+    })
     .join("");
 }
 
 function populateBookingDropdowns() {
   const provSelect = document.getElementById("bookingProvider");
   const prevProvId = provSelect.value;
-  const allProvs = state.data.all_providers || [];
+  const availableProvs = state.data.all_providers.filter((p) => p.is_available !== false);
 
-  provSelect.innerHTML = allProvs
-    .map(
-      (p) =>
-        `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.facility)})</option>`
-    )
-    .join("");
+  provSelect.innerHTML = availableProvs.length
+    ? availableProvs
+        .map(
+          (p) =>
+            `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.facility)})</option>`
+        )
+        .join("")
+    : `<option value="">No doctors currently available</option>`;
 
-  if (prevProvId && allProvs.some((p) => String(p.id) === String(prevProvId))) {
+  if (prevProvId && availableProvs.some((p) => String(p.id) === String(prevProvId))) {
     provSelect.value = prevProvId;
   }
   syncSlotsForSelectedProvider();
@@ -488,7 +644,7 @@ function syncSlotsForSelectedProvider() {
   const provId = Number(document.getElementById("bookingProvider").value);
   const slotSelect = document.getElementById("bookingSlot");
   const prov = (state.data.all_providers || []).find((p) => p.id === provId);
-  const slots = prov ? prov.slots : [];
+  const slots = prov && prov.is_available !== false ? prov.slots : [];
 
   if (!slots.length) {
     slotSelect.innerHTML = `<option value="">No slots available</option>`;
@@ -566,7 +722,8 @@ document.getElementById("bookingForm").addEventListener("submit", async (e) => {
 
   document.getElementById("patientName").value = "";
   document.getElementById("bookingReason").value = "";
-  showFeedback(`Appointment confirmed for ${appt.patient_name} at ${appt.slot}. Arrive by ${care.arrivalLabel}.`);
+  showFeedback(`Slot ${appt.slot} requested for ${appt.patient_name} (Pending doctor confirmation).`);
+  await loadState();
 });
 
 function renderAppointments() {
@@ -588,43 +745,68 @@ function renderAppointments() {
 
   container.innerHTML = list
     .map((a) => {
-      const care = buildCarePlan(a);
-      const isOpen = Boolean(state.expandedCare[a.id]);
+      const isDisrupted = a.status === "Disrupted — Doctor Unavailable";
+      const isCompleted = a.status === "Completed";
+      const canManageDoctor = role === "doctor";
+      const canRescheduleUser = role === "user" && isDisrupted;
+      const canDeleteCompleted = isCompleted && (role === "doctor" || role === "user");
 
       return `
-        <div class="item-card">
-          <div class="item-top">
-            <div>
-              <p class="item-title">${escapeHtml(a.patient_name)} → ${escapeHtml(a.provider_name)}</p>
-              <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · Slot: <strong>${escapeHtml(a.slot)}</strong></p>
-              <p class="item-meta">Recommended Arrival: <strong>${escapeHtml(care.arrivalLabel)}</strong></p>
-              <p class="item-meta">Purpose: ${escapeHtml(a.reason)}</p>
-            </div>
-            <span class="${badgeClass(a.status)}">${escapeHtml(a.status)}</span>
+      <div class="item-card">
+        <div class="item-top">
+          <div>
+            <p class="item-title">${escapeHtml(a.patient_name)} → ${escapeHtml(a.provider_name)}</p>
+            <p class="item-meta">${escapeHtml(a.facility)} (${escapeHtml(a.location)}) · Slot: <strong>${escapeHtml(a.slot)}</strong></p>
+            <p class="item-meta">Purpose: ${escapeHtml(a.reason)}</p>
           </div>
-
-          <div class="action-row">
-            <button class="btn-secondary" type="button" onclick="toggleCarePlan(${a.id})">
-              ${isOpen ? "Hide Care & Arrival Guide" : "Post-Booking Care & Arrival Guide"}
-            </button>
-          </div>
-
-          ${isOpen ? renderCarePlanHtml(care, false) : ""}
-
-          ${
-            role === "doctor"
-              ? `<div class="action-row">
-                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Checked-In')">Mark Checked-In</button>
-                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Completed')">Complete</button>
-                  <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Cancelled')">Cancel</button>
-                 </div>`
-              : ""
-          }
+          <span class="${isDisrupted ? "badge badge-urgent" : badgeClass(a.status)}">${escapeHtml(a.status)}</span>
         </div>
-      `;
+        ${
+          canManageDoctor || canRescheduleUser || canDeleteCompleted
+            ? `<div class="action-row">
+                ${
+                  canManageDoctor && a.status === "Pending"
+                    ? `<button class="btn-primary" type="button" style="margin-top:0; padding:6px 11px; font-size:0.82rem;" onclick="updateAppt(${a.id}, 'Confirmed')">Accept / Confirm</button>`
+                    : ""
+                }
+                ${
+                  canManageDoctor
+                    ? `<button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Checked-In')">Mark Checked-In</button>
+                       <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Completed')">Complete</button>
+                       <button class="btn-secondary" type="button" onclick="updateAppt(${a.id}, 'Cancelled')">Cancel</button>`
+                    : ""
+                }
+                ${
+                  canRescheduleUser
+                    ? `<button class="btn-primary" type="button" style="margin-top:0; padding:6px 11px; font-size:0.82rem;" onclick="startReschedule(${a.id})">Reschedule Slot</button>`
+                    : ""
+                }
+                ${
+                  canDeleteCompleted
+                    ? `<button class="btn-secondary" type="button" onclick="deleteCompletedAppt(${a.id})">Delete</button>`
+                    : ""
+                }
+               </div>`
+            : ""
+        }
+      </div>
+    `;
     })
     .join("");
 }
+window.deleteCompletedAppt = async function (id) {
+  const res = await fetch(`/api/appointments/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not delete completed appointment.");
+    return;
+  }
+  showFeedback(`Completed appointment #${id} removed.`);
+  await loadState();
+};
 
 window.updateAppt = async function (id, status) {
   const res = await fetch(`/api/appointments/${id}`, {
@@ -715,8 +897,9 @@ function renderMedicalRequests() {
   const coordinatorLabel = escapeHtml(state.currentUser?.name || "Coordinator Desk");
 
   container.innerHTML = list
-    .map(
-      (r) => `
+    .map((r) => {
+      const isClosed = r.status === "Closed";
+      return `
       <div class="item-card">
         <div class="item-top">
           <div>
@@ -737,12 +920,17 @@ function renderMedicalRequests() {
                 <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Matching', '${coordinatorLabel}')">Mark Matching</button>
                 <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Fulfilled', '${coordinatorLabel}')">Mark Fulfilled</button>
                 <button class="btn-secondary" type="button" onclick="updateMedReq(${r.id}, 'Closed', '')">Close</button>
+                ${
+                  isClosed
+                    ? `<button class="btn-secondary" type="button" onclick="deleteClosedMedReq(${r.id})">Delete</button>`
+                    : ""
+                }
                </div>`
             : ""
         }
       </div>
-    `
-    )
+    `;
+    })
     .join("");
 }
 
@@ -760,6 +948,21 @@ window.updateMedReq = async function (id, status, assignedTo) {
   showFeedback(`Request #${id} updated to ${status}.`);
   await loadState();
 };
+
+window.deleteClosedMedReq = async function (id) {
+  const res = await fetch(`/api/medical-requests/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not delete closed request.");
+    return;
+  }
+  showFeedback(`Closed request #${id} removed.`);
+  await loadState();
+};
+
 
 // --- 3. Community Support & Volunteer Assistance ---
 document.getElementById("volunteerForm").addEventListener("submit", async (e) => {
@@ -820,8 +1023,12 @@ function renderVolunteerTasks() {
   const volName = escapeHtml(state.currentUser?.name || "Community Volunteer");
 
   container.innerHTML = list
-    .map(
-      (t) => `
+    .map((t) => {
+      const isCompleted = t.status === "Completed";
+      const canManageVol = role === "volunteer";
+      const canDeleteCompleted = isCompleted && (role === "volunteer" || role === "user");
+
+      return `
       <div class="item-card">
         <div class="item-top">
           <div>
@@ -836,26 +1043,33 @@ function renderVolunteerTasks() {
           <span class="${badgeClass(t.status)}">${escapeHtml(t.status)}</span>
         </div>
         ${
-          role === "volunteer"
+          canManageVol || canDeleteCompleted
             ? `<div class="action-row">
                 ${
-                  t.status === "Pending"
+                  canManageVol && t.status === "Pending"
                     ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'In Progress', '${volName}', 'Accepted task and en route')">Accept Task</button>`
                     : ""
                 }
                 ${
-                  t.status !== "Completed"
+                  canManageVol && !isCompleted
                     ? `<button class="btn-secondary" type="button" onclick="updateVolTask(${t.id}, 'Completed', '${escapeHtml(t.volunteer_name || state.currentUser?.name || "Community Volunteer")}', 'Assistance completed')">Mark Completed</button>`
+                    : ""
+                }
+                ${
+                  canDeleteCompleted
+                    ? `<button class="btn-secondary" type="button" onclick="deleteCompletedVolTask(${t.id})">Delete</button>`
                     : ""
                 }
                </div>`
             : ""
         }
       </div>
-    `
-    )
+    `;
+    })
     .join("");
 }
+
+
 
 window.updateVolTask = async function (id, status, volunteerName, note) {
   const res = await fetch(`/api/volunteer-tasks/${id}`, {
@@ -875,6 +1089,22 @@ window.updateVolTask = async function (id, status, volunteerName, note) {
   showFeedback(`Volunteer task #${id} marked as ${status}.`);
   await loadState();
 };
+
+window.deleteCompletedVolTask = async function (id) {
+  const res = await fetch(`/api/volunteer-tasks/${id}`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showFeedback(data.detail || "Could not delete completed task.");
+    return;
+  }
+  showFeedback(`Completed volunteer task #${id} removed.`);
+  await loadState();
+};
+
+
 
 // --- Filter Listeners ---
 ["providerSearch", "specializationFilter", "locationFilter", "donorBloodFilter", "donorLocationFilter"].forEach(
