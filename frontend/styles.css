@@ -234,6 +234,7 @@ textarea {
   font-size: 0.94rem;
   font-family: inherit;
   background: #ffffff;
+  color: var(--text);
 }
 
 input:focus,
@@ -298,6 +299,7 @@ textarea:focus {
   margin: 0;
   font-weight: 700;
   font-size: 0.98rem;
+  color: var(--text);
 }
 
 .item-meta {
@@ -392,6 +394,7 @@ textarea:focus {
 .pill-btn {
   background: #ffffff;
   border: 1px solid #cbd5e1;
+  color: var(--text);
   border-radius: 999px;
   padding: 5px 12px;
   font-size: 0.83rem;
@@ -458,6 +461,7 @@ textarea:focus {
 .icon-btn {
   background: transparent;
   border: 1px solid #cbd5e1;
+  color: var(--text);
   border-radius: 8px;
   padding: 4px 9px;
   cursor: pointer;
@@ -490,4 +494,20 @@ textarea:focus {
   .grid-3 {
     grid-template-columns: 1fr;
   }
+}
+
+/* Guard against any external/cascade rule turning card titles or metadata light/white */
+.card,
+.card .item-card,
+.card .item-card p,
+.card .item-card .item-title,
+.item-card .item-title,
+p.item-title {
+  color: #0f172a !important;
+}
+
+.card .item-card .item-meta,
+.item-card .item-meta,
+p.item-meta {
+  color: #475569 !important;
 }
