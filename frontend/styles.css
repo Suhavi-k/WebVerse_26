@@ -394,6 +394,65 @@ textarea:focus {
   font-size: 0.9rem;
 }
 
+/* Post-Booking Care & Arrival Guide */
+.care-box {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f4f8ff;
+  border: 1px solid #c7dcff;
+  color: var(--text);
+}
+
+.care-box-compact {
+  margin-top: 10px;
+  background: #ffffff;
+}
+
+.care-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 0.9rem;
+}
+
+.arrival-pill {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+  border: 1px solid #b6d9f7;
+}
+
+.care-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.care-title {
+  margin: 0 0 4px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.care-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.care-list li {
+  margin-bottom: 3px;
+}
+
 /* Login Modal */
 .modal {
   position: fixed;
