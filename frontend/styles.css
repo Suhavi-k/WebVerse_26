@@ -601,3 +601,37 @@ textarea:focus {
     grid-template-columns: 1fr;
   }
 }
+
+:root {
+  --bg-dark: #0a3832;
+  --bg-dark-elevated: #0f463e;
+  --card-mint: #eaf4ef;
+  --text-dark: #0e2925;
+  --text-muted: #58756e;
+  --accent-teal: #176b5b;
+  --radius-card: 18px;
+}
+
+body {
+  background-color: var(--bg-dark);
+  color: #ffffff;
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.dashboard-card {
+  background-color: var(--card-mint);
+  color: var(--text-dark);
+  border-radius: var(--radius-card);
+  padding: 20px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.btn-primary-teal {
+  background-color: var(--accent-teal);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  padding: 10px 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
